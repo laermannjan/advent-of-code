@@ -1,9 +1,9 @@
 package main
 
 import (
-	"aoc-go/utils"
 	"fmt"
-	"log"
+	"lj/utils"
+	"os"
 	"regexp"
 	"strconv"
 )
@@ -17,7 +17,8 @@ func shift(p Position, origin Position) Position {
 	return Position{row: p.row - origin.row, col: p.col - origin.row}
 }
 
-func part1(input utils.Input) (answer interface{}) {
+func main() {
+	input := utils.NewStdinInput()
 	re := regexp.MustCompile(`(\w) (\d+) \(.(\w+)\)`)
 
 	coords := map[Position]bool{}
@@ -29,7 +30,7 @@ func part1(input utils.Input) (answer interface{}) {
 		match := re.FindStringSubmatch(line)
 		direction := match[1]
 		length := utils.Atoi(match[2])
-		log.Println(line, direction, length)
+		fmt.Println(line, direction, length)
 		// color := match[3]
 
 		for i := 0; i < length; i++ {
@@ -55,12 +56,12 @@ func part1(input utils.Input) (answer interface{}) {
 				min_p.col = min(min_p.col, cur.col)
 				max_p.col = max(max_p.col, cur.col)
 			default:
-				log.Println("default")
+				fmt.Println("default")
 			}
 		}
 
 	}
-	log.Println("lagoon edge length", len(coords))
+	fmt.Println("lagoon edge length", len(coords))
 	pad := 1
 	viz_pad := 2
 
@@ -98,13 +99,14 @@ func part1(input utils.Input) (answer interface{}) {
 				line += fmt.Sprint(".")
 			}
 		}
-		log.Println(line)
+		fmt.Println(line)
 	}
-	log.Println("outside", len(seen))
-	return ((max_p.row+pad)-(min_p.row-pad)+1)*((max_p.col+pad)-(min_p.col-pad)+1) - len(seen)
+	fmt.Println("outside", len(seen))
+	fmt.Fprintln(os.Stderr, ((max_p.row+pad)-(min_p.row-pad)+1)*((max_p.col+pad)-(min_p.col-pad)+1)-len(seen))
 }
 
-func part2(input utils.Input) (answer interface{}) {
+func main() {
+	input := utils.NewStdinInput()
 	re := regexp.MustCompile(`(\w) (\d+) \(.(\w+)\)`)
 
 	coords := []Position{{0, 0}}
@@ -123,7 +125,7 @@ func part2(input utils.Input) (answer interface{}) {
 		length_, _ := strconv.ParseInt(string(inst[:len(inst)-1]), 16, 0)
 		length := int(length_)
 		direction := string(inst[len(inst)-1])
-		// log.Println(line, direction, length)
+		// fmt.Println(line, direction, length)
 		circumference += length
 
 		switch direction {
@@ -155,12 +157,12 @@ func part2(input utils.Input) (answer interface{}) {
 	// https://en.wikipedia.org/wiki/Shoelace_formula#Trapezoid_formula
 	area := 0
 	for i := 1; i < len(coords); i++ {
-		log.Println(coords[i-1], "->", coords[i])
+		fmt.Println(coords[i-1], "->", coords[i])
 
 		p0 := shift(coords[i-1], min_p)
 		p1 := shift(coords[i], min_p)
 		this_area := (p0.row + p1.row) * (p0.col - p1.col)
-		log.Println("this area", this_area)
+		fmt.Println("this area", this_area)
 		area += this_area
 	}
 
@@ -180,9 +182,5 @@ func part2(input utils.Input) (answer interface{}) {
 
 	i := int(A - float64(circumference)/2 + 1)
 
-	return i + circumference
-}
-
-func main() {
-	utils.Day{PartOne: part1, PartTwo: part2}.Run()
+	fmt.Fprintln(os.Stderr, i+circumference)
 }
