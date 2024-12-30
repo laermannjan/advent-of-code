@@ -26,15 +26,19 @@ def score(coords: dict[tuple[int, int], str], start: tuple[int, int]) -> int:
     return len(endings)
 
 
-coords = dict(input.coords())
+def main():
+    coords = dict(input.coords())
+
+    total = 0
+    for (row, col), height in coords.items():
+        if height != "0":
+            continue
+        s = score(coords, (row, col))
+        print(f"tailhead at ({row},{col}) - score {s}")
+        total += s
+
+    print(total, file=sys.stderr)
 
 
-total = 0
-for (row, col), height in coords.items():
-    if height != "0":
-        continue
-    s = score(coords, (row, col))
-    print(f"tailhead at ({row},{col}) - score {s}")
-    total += s
-
-print(total, file=sys.stderr)
+if __name__ == "__main__":
+    main()
