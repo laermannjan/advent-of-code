@@ -74,6 +74,7 @@ def compute_seqs(buttons: str, keypad: str) -> list[str]:
 
 def main():
     keypads = [numbers, arrows, arrows]
+    # keypads = [numbers, arrows]
 
     total = 0
     for line in input.lines():
@@ -86,6 +87,7 @@ def main():
             ]
             minlen = min(map(len, seqs))
             seqs = [s for s in seqs if len(s) == minlen]
+        print(minlen)
 
         total += minlen * int(line[:-1])
 
