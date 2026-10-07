@@ -1,11 +1,10 @@
-import sys
-
-from utils import input
+from utils import dbg, input
 
 
 def main():
-    print(input.stdin())
-    print("not implemented", file=sys.stderr)
+    lines = input.lines()
+    dbg(len(lines))  # debug output goes to stderr
+    print("not implemented")  # the answer goes to stdout
 
 
 if __name__ == "__main__":

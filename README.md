@@ -3,70 +3,66 @@
 ## Quick start
 
 ```bash
-aoc load                    # scaffold next day
-aoc run 2b > /dev/null      # test solution day 2 part b; hide debug prints
-aoc run                     # test latest solution
-hyperfine 'aoc run input'   # benchmark latest solution
-
+aoc bs           # set up the next step: input, puzzle, examples, solution file
+aoc run          # check the newest solution against its examples
+aoc run input    # run it on your input
+aoc submit       # submit; the accepted answer is recorded
+aoc bs           # part b: copies a, adds the new examples
+aoc check 2024/  # rerun a year against its accepted answers
 ```
 
-## Project Structure
+`aoc` is a mise shell alias for `mise run`. Put your session cookie in `mise.local.toml` (gitignored):
 
-```
-.
-├── 20XX/
-│   ├── day01/
-│   │   ├── input.txt
-│   │   ├── example.txt
-│   │   ├── example2.txt
-│   │   ├── solution2.txt
-│   │   ├── a.py
-│   │   └── b.go
-│   └── day02/
-│       ├── input.txt
-│       ├── example.txt
-│       ├── a.py
-│       └── b.py
-└── aoc
+```toml
+[env]
+AOC_COOKIE = "..."
 ```
 
-## Solution File Requirements
+## Solutions
 
-Solution files should:
-1. Accept input via stdin
-2. Print the answer as the last line of stderr (to be able to use prints for debugging and run the files with `> /dev/null` to skip those)
+A solution is a program: input on stdin, answer on stdout, anything else on stderr (Python: `dbg()` from `utils`). Parts a and b are separate files, `YEAR/dayDD/{a,b}.{py,go,rs,zig,lua}`.
 
-## Usage
+Examples that need a different setting than the real puzzle (grid size, steps) get it as an env var; read it with the real value as default:
 
-### Environment Variables
-
-- `AOC_YEAR`: The year to work with (defaults to current year)
-- `AOC_LANG`: The language suffix to use for solutions (defaults to "py")
-- `AOC_COOKIE`: Your session cookie from adventofcode.com (required for downloading inputs)
-
-To get your session cookie:
-1. Log into [Advent of Code](https://adventofcode.com)
-2. Open your browser's developer tools (usually F12)
-3. Go to the Storage or Application tab
-4. Look for Cookies and find the 'session' value
-5. Export it: `export AOC_COOKIE='your-cookie-value'` (e.g., in `.envrc`)
-
-### Commands
-
-```bash
-# Load input for a day
-aoc load [DAY]          # Load input for specified day (or next day if omitted) and create solution files from template"
-
-# Run a solution
-aoc run [DAY_PART] [INPUT_TYPE]
-# Examples:
-aoc run                    # Run latest solution with example.txt
-aoc run input              # Run latest solution with input.txt
-aoc run 5a                 # Run day 5 part a with example.txt
-aoc run 5a input           # Run day 5 part a with input.txt
-aoc run 13b example2       # Run day 13 part b with example2.txt
-aoc run < custom.txt       # Run latest solution with an arbitary input file
-echo '1 2 3' | aoc run 5a  # Pipe input to day 5 part a
+```python
+size = int(os.environ.get("size", 71))
 ```
 
-You can put a `solution.txt` or `solutionN.txt` that contains the answer to `example.txt` or `exampleN.txt`, which will be printed along, when running against the example input.
+## Day folder
+
+```
+2024/day12/
+  puzzle.html   puzzle text (gitignored)
+  input.txt     your input
+  example.txt   examples; any *.txt is an input
+  a.ans         expected answers for a.*: input name, settings, answer
+  b.ans
+  a.py  b.py
+```
+
+```
+# b.ans
+example   factor=10   1030
+example   factor=100  8410
+input     <accepted answer>
+```
+
+`aoc extract` fills the example lines (via `claude`), `aoc load` the `input` line once a part is solved. `?` as answer means run without comparing.
+
+## Commands
+
+| Command | Does |
+|---|---|
+| `aoc bs [target]` | `load`, `extract`, `new` for the next step |
+| `aoc load [target]` | fetch input, puzzle and accepted answers |
+| `aoc extract [target]` | write example inputs and answers from the puzzle |
+| `aoc new [target]` | create a solution from `template.*` (part b copies a) |
+| `aoc run [target] [input]` | run against all examples, one input (`input`, `example2`), or stdin |
+| `aoc submit [target]` | run on the input, confirm, submit |
+| `aoc check [target]` | compare solutions with accepted answers; never fetches |
+
+A target is `[YEAR/][DAY][PART][.LANG]` or a file path: `12a`, `2022/5`, `3.rs`, `2024/day12/a.py`. Missing pieces come from the current directory, then the newest solution. Every command prints what it picked.
+
+Settings for your own input go in front: `factor=100 aoc run 3b < custom.txt`.
+
+Design and rationale: [docs/design.md](docs/design.md).

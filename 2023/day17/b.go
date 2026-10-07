@@ -1,4 +1,6 @@
-age main
+//go:build ignore
+
+package main
 
 import (
 	"container/heap"

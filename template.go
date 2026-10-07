@@ -1,3 +1,5 @@
+//go:build ignore
+
 package main
 
 import (
@@ -8,6 +10,6 @@ import (
 
 func main() {
 	input := utils.NewStdinInput()
-	// print final result to stderr
-	fmt.Fprintln(os.Stderr, "not implemented")
+	fmt.Fprintln(os.Stderr, len(input.LineSlice())) // debug output goes to stderr
+	fmt.Println("not implemented")                  // the answer goes to stdout
 }
