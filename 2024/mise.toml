@@ -1,0 +1,4 @@
+# Tools this year was solved with, where the language has no version file of its own.
+[tools]
+lua = "5.4"
+zig = "0.13" # 2024 solutions no longer link on current macOS
