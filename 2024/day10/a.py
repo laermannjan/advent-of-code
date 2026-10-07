@@ -19,6 +19,7 @@ def score(coords: dict[tuple[int, int], str], start: tuple[int, int]) -> int:
             if (
                 pos not in seen
                 and pos in coords
+                and coords[pos] != "."
                 and int(coords[pos]) - int(coords[(row, col)]) == 1
             ):
                 stack.append(pos)

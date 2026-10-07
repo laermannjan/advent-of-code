@@ -68,7 +68,7 @@ func compute_galaxy_dists(input utils.Input, expansion_factor int) int {
 
 func main() {
 	input := utils.NewStdinInput()
-	factor, err := strconv.Atoi(os.Getenv("expansion_factor"))
+	factor, err := strconv.Atoi(os.Getenv("expansion"))
 	if err != nil {
 		factor = 1e6
 	}

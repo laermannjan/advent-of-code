@@ -1,3 +1,4 @@
+import os
 import sys
 
 from utils import input
@@ -26,4 +27,4 @@ def count_fish_after_days(timings: list[int], days: int):
 
 
 timings = [int(x) for x in input.lines()[0].split(",")]
-print(count_fish_after_days(timings, 256), file=sys.stderr)
+print(count_fish_after_days(timings, int(os.environ.get("days", 256))), file=sys.stderr)
