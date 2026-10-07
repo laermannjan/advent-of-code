@@ -1,66 +1,108 @@
 #!/usr/bin/env bash
-#MISE description="Run a solution against an input file or stdin"
+#MISE description="Run a solution against its examples, its input, or stdin"
 #MISE raw=true # pass stdin through: `aoc run 5a < custom.txt`
-#USAGE arg "[day_part]" help="e.g. 5a; the latest solution if omitted"
-#USAGE arg "[input]" help="input file stem: example (default), input, example2, ..."
-set -euo pipefail
+#USAGE arg "[target]" help="12a, 2022/12a, 12a.rs or a path; the newest solution if omitted"
+#USAGE arg "[input]" help="input name (input, example2, ...); all examples if omitted"
+# No `set -e`: a failing solution is reported, not fatal. No `set -u`: bash 3.2 treats empty arrays as unset.
 source "$(dirname "$0")/lib.sh"
 
-if [[ $# -eq 0 ]] || [[ "$1" =~ ^(input|example[ab]?[0-9]*)$ ]]; then
-    read -r day part <<<"$(get_latest_solution)"
-    input_type="${1:-example}"
-else
-    read -r day part <<<"$(parse_day_part "$1")"
-    input_type="${2:-example}"
+target=${1:-} name=${2:-}
+# A bare name as first word is an input name: `aoc run input`.
+if [[ $target =~ ^[a-z][a-z0-9_-]*$ && ! $target =~ ^[ab]$ ]]; then
+    name=$target target=""
+fi
+resolve_solution "$target"
+dir=$year/day$day
+solve=(mise -C "$year" run -q "exec:$lang" "day$day/$part.$lang")
+
+# Piped or redirected input: run once on it, no compare.
+if [[ -p /dev/stdin || -f /dev/stdin ]]; then
+    echo "→ $file · stdin" >&2
+    exec "${solve[@]}"
 fi
 
-dir="$year/day$day"
-input_file="$dir/$input_type.txt"
-solution_file="$dir/$part.$lang"
-
-if [[ ! -f "$solution_file" ]]; then
-    echo "Solution file $solution_file not found" >&2
-    exit 1
+# Runs from the answer file: input name, settings, expected answer (last).
+names=() sets=() wants=() keys=""
+ans=$dir/$part.ans
+if [[ -f $ans ]]; then
+    while read -r -a f || ((${#f[@]})); do
+        ((${#f[@]})) || continue
+        [[ ${f[0]} == \#* ]] && continue
+        n=${#f[@]}
+        names+=("${f[0]}")
+        if ((n == 1)); then wants+=("?"); else wants+=("${f[n - 1]}"); fi
+        s="" && ((n > 2)) && s="${f[*]:1:n-2}"
+        sets+=("$s")
+        for kv in $s; do keys+=" ${kv%%=*}"; done
+    done <"$ans"
 fi
 
-if [[ ! -f "$input_file" && ! -p /dev/stdin ]]; then
-    if [[ "$input_type" =~ ^example$ && -f "$dir/$input_type$part.txt" ]]; then
-        input_file="$dir/$input_type$part.txt"
+sel=()
+for i in "${!names[@]}"; do
+    if [[ -n $name ]]; then
+        [[ ${names[i]} == "$name" ]] && sel+=("$i")
     else
-        echo "Input file $input_file not found" >&2
-        exit 1
+        [[ ${names[i]} != input ]] && sel+=("$i")
     fi
-fi
-
-# Commands run inside the year directory, so its mise.toml pins the tool versions.
-case "$lang" in
-"py") cmd=(uv run python "day$day/$part.py") ;;
-"go") cmd=(go run "day$day/$part.go") ;;
-"rs") cmd=(cargo run --bin "day$day-$part") ;;
-"lua") cmd=(lua "day$day/$part.lua") ;;
-"zig") cmd=(zig run "day$day/$part.zig") ;;
-*)
-    echo "Unsupported language: $lang" >&2
-    exit 1
-    ;;
-esac
-
-if [[ -p /dev/stdin ]]; then
-    echo "-- $year: ${cmd[*]}" >&2
-    mise -C "$year" x -- "${cmd[@]}"
-else
-    echo "-- $year: ${cmd[*]} < $input_file" >&2
-    mise -C "$year" x -- "${cmd[@]}" <"$input_file"
-fi
-
-if [[ "$input_type" =~ ^example([ab]?[0-9]*)$ ]]; then
-    example_num="${BASH_REMATCH[1]}"
-    solution_check_file="$dir/solution${example_num}.txt"
-    [[ -z "$example_num" ]] && solution_check_file="$dir/solution.txt"
-
-    if [[ -f "$solution_check_file" ]]; then
-        while IFS= read -r line; do
-            [[ -n "$line" ]] && echo "$line <- ($(basename "$solution_check_file"))" >&2
-        done <"$solution_check_file"
+done
+# Nothing listed: run the input files unchecked.
+if ((${#sel[@]} == 0)); then
+    if [[ -n $name ]]; then
+        files=("$dir/$name.txt")
+    else
+        files=("$dir"/example*.txt)
     fi
+    for f in "${files[@]}"; do
+        [[ -f $f ]] || die "No ${f##*/} in $dir; inputs there: $(cd "$dir" && ls *.txt 2>/dev/null | tr '\n' ' ')"
+        f=${f##*/}
+        names+=("${f%.txt}") sets+=("") wants+=("?")
+        sel+=($((${#names[@]} - 1)))
+    done
 fi
+
+trim() {
+    local s=$1
+    s=${s#"${s%%[![:space:]]*}"}
+    printf '%s' "${s%"${s##*[![:space:]]}"}"
+}
+
+out=$(mktemp) err=$(mktemp)
+trap 'rm -f "$out" "$err"' EXIT
+fail=0
+
+echo "→ $file"
+for i in "${sel[@]}"; do
+    label=${names[i]}${sets[i]:+ ${sets[i]}} want=${wants[i]} in=$dir/${names[i]}.txt
+    [[ -f $in ]] || { echo "✗ $label: $in missing" && fail=1 && continue; }
+    # stdout to $out; stderr live to the terminal and into $err.
+    {
+        (
+            unset $keys
+            for kv in ${sets[i]}; do export "$kv"; done
+            exec "${solve[@]}" <"$in"
+        ) 2>&1 1>&3 3>&- | tee "$err" >&2
+        status=${PIPESTATUS[0]}
+    } 3>"$out"
+
+    whole=$(trim "$(cat "$out")")
+    last_out=$(trim "$(grep -v '^[[:space:]]*$' "$out" | tail -1)")
+    last_err=$(trim "$(grep -v '^[[:space:]]*$' "$err" | tail -1)")
+    if [[ -n $whole && $whole != *$'\n'* ]]; then got=$whole; elif [[ -n $last_out ]]; then got=$last_out; else got=$last_err; fi
+    ((${#got} > 40)) && got="${got:0:39}…"
+
+    # Legacy solutions answer on the last stdout or stderr line; say which matched.
+    if ((status)); then
+        printf '✗ %-16s %s\n' "exit $status" "$label" && fail=1
+    elif [[ $want == "?" ]]; then
+        printf '· %-16s %s\n' "$got" "$label"
+    elif [[ $want == "$whole" ]]; then
+        printf '✓ %-16s %s\n' "$want" "$label"
+    elif [[ $want == "$last_out" ]]; then
+        printf '✓ %-16s %s (last stdout line)\n' "$want" "$label"
+    elif [[ $want == "$last_err" ]]; then
+        printf '✓ %-16s %s (last stderr line)\n' "$want" "$label"
+    else
+        printf '✗ %-16s %s, want %s\n' "$got" "$label" "$want" && fail=1
+    fi
+done
+exit $fail

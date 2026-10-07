@@ -4,6 +4,7 @@
 #USAGE arg "[day]" help="1-25; the day after the latest loaded one if omitted"
 set -euo pipefail
 source "$(dirname "$0")/lib.sh"
+year=$AOC_YEAR lang=$AOC_LANG
 
 add_bin_entry() {
     local day="$1"  # e.g., "01"
