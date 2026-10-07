@@ -1,3 +1,4 @@
+import os
 import sys
 
 from utils import input
@@ -25,7 +26,7 @@ def blink(stones: list[int]) -> list[int]:
 
 
 def main():
-    BLINKS = 25
+    BLINKS = int(os.environ.get("blinks", 25))
     stones = [int(x) for x in input.lines()[0].split()]
 
     for b in range(BLINKS):

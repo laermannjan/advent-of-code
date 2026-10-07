@@ -148,7 +148,7 @@ Verified in scratch dirs (mise 2026.10.3, fish): root task overridden by year `m
 
 ## Migration
 
-- Restore `utils/misc.py` from git (7 files in 2021 import it).
+- Restore `utils/misc.py` from `python/adventofcode/lib.py` at `28afd2f^` (7 files in 2021 import it; the old `utils/misc.py` was always empty).
 - Delete strays: `2024/day0{1..6}/main.py` (import deleted `utils.execute`), `2023/day04/main.go` (uses missing `utils.Day`), `2021/day0{2..5}/0N.rs` (not in Cargo.toml), empty `2025/day22/`.
 - Turn the 16 `solution*.txt` into `.ans` lines and drop duplicate example inputs. Series become one line per step with settings (2024/11: `example blinks=6 22`, `example 55312`); an old solution that hardcodes the value fails those lines until it reads the setting from env.
 - Mark ASCII-art parts `?` (2021/13b, 2022/10b).
@@ -162,4 +162,4 @@ Verified in scratch dirs (mise 2026.10.3, fish): root task overridden by year `m
 
 ## Phases
 
-A: `exec:*`, target resolution, `run`. B: migration of existing data. C: `load`, `extract`, `new`, `bs`. D: `submit`, `check`, backfill. E: templates, nvim, README, strays. Each phase is tested on real days and reviewed before the next.
+A (done): `exec:*`, target resolution, `run`. B (done): migration of existing data, strays. C: `load`, `extract`, `new`, `bs`. D: `submit`, `check`, backfill. E: templates, nvim, README. Each phase is tested on real days and reviewed before the next.
