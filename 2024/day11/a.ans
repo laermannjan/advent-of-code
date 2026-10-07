@@ -1,4 +1,4 @@
-example   ?
-example2  blinks=6  22
-example2            55312
 input  183435
+example blinks=1 7
+example2 blinks=6 22
+example2 55312

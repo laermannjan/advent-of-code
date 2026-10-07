@@ -1,2 +1,2 @@
 input  312
-example bytes=12 grid_size=7 22
+example bytes=12 max_coordinate=6 22
