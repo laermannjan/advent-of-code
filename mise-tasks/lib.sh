@@ -15,11 +15,6 @@ parse_day() {
     fi
 }
 
-# Find latest day with an input file in $year (used by load until it is rewritten)
-get_latest_input_day() {
-    find "$year" -type f -name "input.txt" | sort -r | head -n1 | sed -E 's/.*day([0-9]+).*/\1/'
-}
-
 last_day() { if (($1 < 2025)); then echo 25; else echo 12; fi; }
 
 # Solution extensions: one per exec:<lang> task in mise.toml.
@@ -30,24 +25,33 @@ solutions() {
     local l f
     for l in ${4:-$LANGS}; do
         for f in ${1:-20[0-9][0-9]}/day${2:-[0-9][0-9]}/${3:-[ab]}.$l; do
-            [[ -f $f ]] && echo "$f"
+            if [[ -f $f ]]; then echo "$f"; fi
         done
     done
 }
 
 # Most recently modified of the given files; ties go to the highest path.
 newest() {
-    (($# > 0)) && stat -f '%m %N' "$@" | sort -k1,1nr -k2,2r | head -1 | cut -d' ' -f2-
+    if (($# > 0)); then stat -f '%m %N' "$@" | sort -k1,1nr -k2,2r | head -1 | cut -d' ' -f2-; fi
 }
 
 # Does answer file $1 have a line for input name $2?
 has_line() { [[ -f $1 ]] && grep -qE "^[[:space:]]*$2([[:space:]]|$)" "$1"; }
 
-# Resolve a target to an existing solution file. Sets year day part lang file.
-# Target: [YEAR/][DAY][PART][.LANG] or a path ending in YEAR/dayDD/P.LANG; pieces
-# not given come from the cwd (inside a year or day dir), then the newest solution.
-resolve_solution() {
-    local t=$1 cwd=${MISE_ORIGINAL_CWD#"$PWD"} y="" d="" p="" l="" hint
+# Does answer file $1 list examples (any line but `input`, including `# no examples`)?
+has_examples() { [[ -f $1 ]] && grep -qvE '^[[:space:]]*(input([[:space:]]|$)|$)' "$1"; }
+
+# Part when only the day is known: b once a is solved (never on the last day), else a.
+default_part() {
+    if ((10#$2 != $(last_day "$1"))) && has_line "$1/day$2/a.ans" input; then echo b; else echo a; fi
+}
+
+# Parse a target into y d p l (empty when not given), then fill year and day from the
+# cwd (inside a year or day dir). Target: [YEAR/][DAY][PART][.LANG] or a path ending
+# in YEAR/dayDD/P.LANG.
+parse_target() {
+    local t=$1 cwd=${MISE_ORIGINAL_CWD#"$PWD"}
+    y="" d="" p="" l=""
     if [[ $t =~ (20[0-9][0-9])/day([0-9][0-9])/([ab])\.([a-z]+)$ ]]; then
         y=${BASH_REMATCH[1]} d=${BASH_REMATCH[2]} p=${BASH_REMATCH[3]} l=${BASH_REMATCH[4]}
     elif [[ $t =~ ^((20[0-9][0-9])/)?([0-9]{1,2})?([ab])?(\.([a-z]+))?$ ]]; then
@@ -56,25 +60,74 @@ resolve_solution() {
     else
         die "Bad target '$t'. Expected e.g. 12a, 2022/12a, 12a.rs or a path"
     fi
-
     if [[ -z $y && $cwd =~ ^/(20[0-9][0-9])(/day([0-9][0-9]))? ]]; then
         y=${BASH_REMATCH[1]}
         [[ -z $d ]] && d=${BASH_REMATCH[3]}
     fi
+    [[ -z $d ]] || ((10#$d <= $(last_day "${y:-2025}"))) || die "Day $((10#$d)) is past the last day of ${y:-the year}"
+    [[ -z $d || $p != b ]] || ((10#$d != $(last_day "${y:-2025}"))) || die "Day $((10#$d)) has only one part"
+}
+
+set_result() { year=$y day=$d part=$p lang=$l file=$y/day$d/$p.$l; }
+
+# Resolve a target to an existing solution file (run, submit). Sets year day part lang file.
+# Missing pieces come from the cwd, then the newest solution.
+resolve_solution() {
+    parse_target "$1"
     if [[ -z $y ]]; then
         y=$(newest $(solutions))
         [[ -n $y ]] || die "No solutions found"
         y=${y%%/*}
     fi
-    if [[ -n $d && -z $p ]]; then
-        if [[ $((10#$d)) != $(last_day "$y") ]] && has_line "$y/day$d/a.ans" input; then p=b; else p=a; fi
-    fi
+    [[ -n $d && -z $p ]] && p=$(default_part "$y" "$d")
 
-    file=$(newest $(solutions "$y" "$d" "$p" "$l"))
-    if [[ -z $file ]]; then
-        hint="$y/${d:+day$d/}${p}${l:+.$l}"
-        die "No solution for $hint; set one up with: aoc bs ${y}/${d#0}${p}${l:+.$l}"
+    local f
+    f=$(newest $(solutions "$y" "$d" "$p" "$l"))
+    [[ -n $f ]] || die "No solution for $y/${d:+day$d/}$p${l:+.$l}; set one up with: aoc bs $y/${d#0}$p${l:+.$l}"
+    [[ $f =~ ^(20[0-9][0-9])/day([0-9][0-9])/([ab])\.([a-z]+)$ ]]
+    y=${BASH_REMATCH[1]} d=${BASH_REMATCH[2]} p=${BASH_REMATCH[3]} l=${BASH_REMATCH[4]}
+    set_result
+}
+
+# Resolve a target to the next step (bs, load, extract, new); the file may not exist yet.
+# Year: target, cwd, current year in December, newest solution's year.
+# Day/part: target, cwd, else part b of the newest day once its a is solved,
+# else the day after the last loaded day (one with input.txt).
+# Lang: target, existing file, part a's file for part b, newest solution's lang, py.
+resolve_next() {
+    parse_target "$1"
+    local s last
+    if [[ -z $y ]]; then
+        if [[ $(date +%m) == 12 ]]; then
+            y=$(date +%Y)
+        else
+            s=$(newest $(solutions))
+            y=${s%%/*}
+            [[ -n $y ]] || y=$(date +%Y)
+        fi
     fi
-    [[ $file =~ ^(20[0-9][0-9])/day([0-9][0-9])/([ab])\.([a-z]+)$ ]]
-    year=${BASH_REMATCH[1]} day=${BASH_REMATCH[2]} part=${BASH_REMATCH[3]} lang=${BASH_REMATCH[4]}
+    last=$(last_day "$y")
+    if [[ -z $d ]]; then
+        s=$(newest $(solutions "$y"))
+        if [[ $s =~ day([0-9][0-9])/a\. ]] && ((10#${BASH_REMATCH[1]} != last)) &&
+            has_line "$y/day${BASH_REMATCH[1]}/a.ans" input && [[ -z $(solutions "$y" "${BASH_REMATCH[1]}" b) ]]; then
+            d=${BASH_REMATCH[1]}
+        else
+            for s in "$y"/day[0-9][0-9]/input.txt; do
+                if [[ -f $s ]]; then d=${s%/input.txt} d=${d##*day}; fi
+            done
+            d=$(printf %02d $((10#${d:-0} + 1)))
+            ((10#$d <= last)) || die "$y is complete: all $last days are loaded"
+        fi
+    fi
+    [[ -n $p ]] || p=$(default_part "$y" "$d")
+    if [[ -z $l ]]; then
+        s=$(newest $(solutions "$y" "$d" "$p"))
+        [[ -n $s || $p != b ]] || s=$(newest $(solutions "$y" "$d" a))
+        [[ -n $s ]] || s=$(newest $(solutions "$y"))
+        [[ -n $s ]] || s=$(newest $(solutions))
+        l=${s##*.}
+        l=${l:-py}
+    fi
+    set_result
 }
