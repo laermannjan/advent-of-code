@@ -112,7 +112,7 @@ Target resolution is a `lib.sh` function, not a task.
 1. Solution missing: abort with a hint (`aoc bs 3b`).
 2. Input piped or redirected (`[[ -p /dev/stdin || -f /dev/stdin ]]`): run once on it; no compare, no fetch.
 3. Data missing: `load` for `input.txt`; `extract` when `<part>.ans` has no example line.
-4. Selection: the lines of `<part>.ans` for the given input name (default: every line except `input`). No example lines: run `example*.txt` unchecked.
+4. Selection: the lines of `<part>.ans` for the given input name (default: every line except `input`). No example lines: run `example*.txt` unchecked, unless the file says `# no examples`.
 5. Per line: unset every setting named in the file, export the line's settings, `exec`, compare; `?` only prints.
 
 Settings for own runs come from the shell: `factor=100 aoc run 3b < custom.txt`.
@@ -140,7 +140,7 @@ run = 'cargo run -qr --bin "$(dirname {{usage.file}})-$(basename {{usage.file}} 
 ```
 
 - Env: only `AOC_COOKIE`, in `mise.local.toml` (globally gitignored). `AOC_YEAR`, `AOC_LANG` removed.
-- `extract`: `claude -p --model haiku --tools "" --output-format json --json-schema ...` on the numbered code blocks; it returns block indices, answers per part and only settings the input does not contain. The task writes all files.
+- `extract`: `claude -p --model sonnet --tools "" --output-format json --json-schema ...` on the numbered code blocks; it returns block indices, answers per part and only settings the input does not contain. The task writes all files. Traps the prompt names, all seen in the first full run (Haiku, 94 days): part 2 drawings of an example (2021/15 tiled, 2023/12 unfolded, 2024/15 widened), display-wrapped input lines (2021/08, 2021/20), the account's own answer taken for the example's (2022/10b). AoC HTML quirks handled in code: `<` and `>` unescaped inside code blocks (2023/19), a block closed as `</pre></code>` (2022/03).
 - curl sends a User-Agent with the repo URL (AoC automation rules); backfill loops are throttled.
 - nvim keybinds pass `%`.
 
@@ -163,4 +163,18 @@ Verified in scratch dirs (mise 2026.10.3, fish): root task overridden by year `m
 
 ## Phases
 
-A (done): `exec:*`, target resolution, `run`. B (done): migration of existing data, strays. C (done, tested offline with a fake AoC and a fake `claude`): `load`, `extract`, `new`, `bs`. D: `submit`, `check` (done, tested offline), backfill (pending). E (done): templates, nvim, README. Each phase is tested on real days and reviewed before the next.
+A (done): `exec:*`, target resolution, `run`. B (done): migration of existing data, strays. C (done, tested offline with a fake AoC and a fake `claude`): `load`, `extract`, `new`, `bs`. D (done): `submit`, `check`, backfill and a full extract run. E (done): templates, nvim, README. Each phase is tested on real days and reviewed before the next.
+
+## Archive state (2026-10-07)
+
+After backfill and a full extract, every solution has its accepted answer. `aoc check`: 194 of 200 pass, 1 unchecked (2021/13b), 5 known failures below. Examples: 231 pass, 7 fail (the known ones), 7 unchecked, 10 parts without examples. Fixed on the way: 2024/04 (read stdin twice), 2025/03b (left at the part a value), settings read from env instead of hardcoded (2022/15a, 2023/11b, 2024/14a, 2024/18, 2025/08a), answers printed in a way checks cannot read (2021/08b, 2021/09a, 2021/17b, 2023/17, 2024/11b).
+
+Known failures, left as they are:
+
+- 2021/18b: prints 4469, accepted 4770; prints part a's value on the example.
+- 2025/06b: wrong on example and input.
+- 2021/03 Rust: assumes the real input's 12-bit width, fails the examples (the Python solutions pass).
+- 2024/01 Zig: Zig 0.13 no longer links on current macOS; port to a current Zig.
+- 2022/10b: `todo!()`.
+
+Unchecked (`?`): ASCII-art answers (2021/13b, 2022/10b; the letters are kept as a comment), and examples that solutions written for the real input cannot solve (2024/08b example2, 2024/17b, 2024/23b, 2025/12a).

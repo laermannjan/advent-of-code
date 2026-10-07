@@ -16,9 +16,11 @@ PROMPT = """This is an Advent of Code puzzle page. Its code blocks are numbered 
 List the example puzzle inputs for part(s) {parts} and every expected answer the text states for them.
 
 - An example is a complete puzzle input in the same format as the real input. Ignore blocks that show intermediate states, explanations or outputs.
+- Part 2 often shows a transformed version of an example (expanded, tiled, unfolded, widened, or annotated with markers). That is not an input: give part 2's answer on the original example's block.
+- The page sometimes wraps one long input line over several lines for display. Such a block is not a valid input; leave it out.
 - Refer to an example in a code block by its number. For an example given inline in the text, copy it into "inline" exactly.
 - One run per stated answer: part ("a" = part 1, "b" = part 2) and the answer exactly as it would be submitted.
-- settings: only values the example uses that differ from the real puzzle and that the input itself does not contain, such as a grid size or a number of steps. Lowercase snake_case names. Usually empty.
+- settings: only values the example uses that differ from the real puzzle and that the input itself does not contain, such as a grid size or a number of steps. Never a rule of the puzzle itself. Lowercase snake_case names. Usually empty.
 - If the text states answers for several settings (for example after 1, 2 and 6 steps), add one run per stated answer.
 - Leave out examples whose answer the text does not state."""
 
@@ -52,7 +54,11 @@ SCHEMA = {
     "required": ["examples"],
 }
 
-PRE = re.compile(r"<pre><code>(.*?)</code></pre>", re.S)
+# 2022/03 closes a block as </pre></code>, so accept both orders.
+PRE = re.compile(r"<pre><code>(.*?)</(?:code></pre|pre></code)>", re.S)
+# AoC leaves < and > in code blocks unescaped (2023/19: `a<2006:qkq,m>2090`), so strip
+# only the tags it uses for highlighting, never anything between angle brackets.
+TAG = re.compile(r"</?(?:em|span|a|b|i|sup|sub|code)(?:\s[^<>]*)?>")
 
 
 def lists_examples(ans: Path) -> bool:
@@ -70,13 +76,13 @@ def main() -> None:
     if not todo:
         return
 
-    blocks = [html.unescape(re.sub(r"<[^>]+>", "", b)) for b in PRE.findall(page)]
+    blocks = [html.unescape(TAG.sub("", b)) for b in PRE.findall(page)]
     counter = iter(range(1, len(blocks) + 1))
     numbered = PRE.sub(lambda m: f"<p>[block {next(counter)}]</p>{m.group(0)}", page)
 
     print(f"  asking claude for part {' and '.join(todo)} examples…", flush=True)
     out = subprocess.run(
-        ["claude", "-p", "--model", "haiku", "--tools", "", "--no-session-persistence",
+        ["claude", "-p", "--model", "sonnet", "--tools", "", "--no-session-persistence",
          "--output-format", "json", "--json-schema", json.dumps(SCHEMA),
          PROMPT.format(parts=" and ".join(todo))],
         input=numbered, capture_output=True, text=True, check=True,
