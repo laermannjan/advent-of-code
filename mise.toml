@@ -15,3 +15,41 @@ AOC_LANG = { default = "py" }
 
 [shell_alias]
 aoc = "mise run"
+
+# Language adapters: run one solution file (relative to the year dir) with stdin
+# to stdout. `run` calls them via `mise -C YEAR`, so year pins apply. A year
+# overrides one by defining the same task in its own mise.toml.
+[tasks."exec:py"]
+usage = 'arg "<file>"'
+dir = "{{cwd}}"
+raw = true
+hide = true
+run = "uv run python {{usage.file}}"
+
+[tasks."exec:go"]
+usage = 'arg "<file>"'
+dir = "{{cwd}}"
+raw = true
+hide = true
+run = "go run {{usage.file}}"
+
+[tasks."exec:rs"]
+usage = 'arg "<file>"'
+dir = "{{cwd}}"
+raw = true
+hide = true
+run = 'cargo run -qr --bin "$(dirname {{usage.file}})-$(basename {{usage.file}} .rs)"'
+
+[tasks."exec:zig"]
+usage = 'arg "<file>"'
+dir = "{{cwd}}"
+raw = true
+hide = true
+run = "zig run {{usage.file}}"
+
+[tasks."exec:lua"]
+usage = 'arg "<file>"'
+dir = "{{cwd}}"
+raw = true
+hide = true
+run = "lua {{usage.file}}"
