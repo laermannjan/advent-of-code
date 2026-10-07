@@ -21,9 +21,20 @@ if [[ -p /dev/stdin || -f /dev/stdin ]]; then
     exec "${solve[@]}"
 fi
 
+# Fetch missing data, never code: input.txt when asked for; examples, for part b only
+# once part a is solved (its text appears only then).
+ans=$dir/$part.ans
+target=$year/$((10#$day))
+if [[ $name == input && ! -f $dir/input.txt ]]; then
+    mise run -q load "$target" || exit 1
+fi
+if [[ -z $name ]] && ! has_examples "$ans" && { [[ $part == a ]] || has_line "$dir/a.ans" input; }; then
+    { mise run -q load "$target" && mise run -q extract "$target"; } ||
+        echo "Could not fetch examples; running example*.txt unchecked" >&2
+fi
+
 # Runs from the answer file: input name, settings, expected answer (last).
 names=() sets=() wants=() keys=""
-ans=$dir/$part.ans
 if [[ -f $ans ]]; then
     while read -r -a f || ((${#f[@]})); do
         ((${#f[@]})) || continue

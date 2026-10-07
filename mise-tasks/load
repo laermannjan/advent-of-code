@@ -1,57 +1,42 @@
 #!/usr/bin/env bash
-#MISE description="Download a day's input and scaffold its solution"
+#MISE description="Fetch a day's input, puzzle text and accepted answers"
 #MISE env={AOC_COOKIE={required="set AOC_COOKIE in mise.local.toml", redact=true}}
-#USAGE arg "[day]" help="1-25; the day after the latest loaded one if omitted"
+#USAGE arg "[target]" help="12, 2022/5; the next step if omitted"
 set -euo pipefail
 source "$(dirname "$0")/lib.sh"
-year=$AOC_YEAR lang=$AOC_LANG
 
-add_bin_entry() {
-    local day="$1"  # e.g., "01"
-    local part="$2" # e.g., "a"
-
-    local cargo_toml_path="$year/Cargo.toml"
-    local bin_name="day${day}-${part}"    # e.g., "day01-a"
-    local bin_path="day${day}/${part}.rs" # e.g., "day01/a.rs"
-
-    if ! grep -q "name\s*=\s*\"${bin_name}\"" "$cargo_toml_path" 2>/dev/null; then
-        echo "Appending a new [[bin]] entry for $bin_name to $cargo_toml_path"
-        cat <<EOF >>"$cargo_toml_path"
-
-[[bin]]
-name = "$bin_name"
-path = "$bin_path"
-EOF
-    else
-        echo "Binary $bin_name already present in $cargo_toml_path. Skipping."
-    fi
-}
-
-if [[ $# -eq 0 ]]; then
-    curr_day=$(get_latest_input_day)
-    day=$(parse_day $((10#${curr_day:-0} + 1)))
-else
-    day=$(parse_day "$1")
-fi
-
-dir="$year/day$day"
+resolve_next "${1:-}"
+dir=$year/day$day
+url=https://adventofcode.com/$year/day/$((10#$day))
+# AoC asks automated tools to identify themselves.
+fetch() { curl --fail --silent --show-error -A "github.com/laermannjan/advent-of-code" --cookie "session=$AOC_COOKIE" "$@"; }
+echo "→ $dir"
 mkdir -p "$dir"
 
-# Download puzzle input (strip leading zeros for URL)
-curl --fail --silent --cookie "session=$AOC_COOKIE" \
-    "https://adventofcode.com/$year/day/$((10#$day))/input" >"$dir/input.txt" || {
-    echo "Failed to download input for day $day" >&2
-    exit 1
-}
-
-touch "$dir/example.txt"
-cp "template.$lang" "$dir/a.$lang"
-
-if [[ "$lang" == "rs" ]]; then
-    add_bin_entry "$day" "a"
-    add_bin_entry "$day" "b"
+if [[ ! -f $dir/input.txt ]]; then
+    fetch "$url/input" -o "$dir/.input.txt" || die "Could not fetch $url/input (not unlocked yet, or AOC_COOKIE expired)"
+    mv "$dir/.input.txt" "$dir/input.txt"
+    echo "+ input.txt"
 fi
 
-echo "Created $dir/input.txt"
-echo "Created $dir/example.txt"
-echo "Created $dir/a.$lang"
+# Accepted answers, in part order, as the puzzle page shows them once solved.
+answers() { grep -o 'Your puzzle answer was <code>[^<]*</code>' "$dir/puzzle.html" 2>/dev/null | sed -E 's/.*<code>(.*)<\/code>/\1/' || true; }
+parts=2
+((10#$day == $(last_day "$year"))) && parts=1
+
+# Refetch until the page shows every answer: part 2 appears once part 1 is solved.
+if (($(answers | wc -l) < parts)); then
+    page=$(fetch "$url") || die "Could not fetch $url"
+    sed -n '/<main>/,/<\/main>/p' <<<"$page" >"$dir/puzzle.html"
+    echo "+ puzzle.html"
+fi
+
+i=0
+for answer in $(answers); do
+    p=$([[ $i == 0 ]] && echo a || echo b)
+    if ! has_line "$dir/$p.ans" input; then
+        echo "input  $answer" >>"$dir/$p.ans"
+        echo "+ $p.ans input $answer"
+    fi
+    i=$((i + 1))
+done

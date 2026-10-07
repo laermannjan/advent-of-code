@@ -1,0 +1,123 @@
+"""Turn a day's puzzle.html into example inputs and .ans lines; run by the extract task.
+
+Claude only picks which code blocks are examples and what answers the text states for
+them. This script copies the blocks verbatim and writes every file.
+Usage: extract.py DAY_DIR PARTS   (PARTS: "ab", or "a" on the last day)
+"""
+
+import html
+import json
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+PROMPT = """This is an Advent of Code puzzle page. Its code blocks are numbered [block N].
+List the example puzzle inputs for part(s) {parts} and every expected answer the text states for them.
+
+- An example is a complete puzzle input in the same format as the real input. Ignore blocks that show intermediate states, explanations or outputs.
+- Refer to an example in a code block by its number. For an example given inline in the text, copy it into "inline" exactly.
+- One run per stated answer: part ("a" = part 1, "b" = part 2) and the answer exactly as it would be submitted.
+- settings: only values the example uses that differ from the real puzzle and that the input itself does not contain, such as a grid size or a number of steps. Lowercase snake_case names. Usually empty.
+- If the text states answers for several settings (for example after 1, 2 and 6 steps), add one run per stated answer.
+- Leave out examples whose answer the text does not state."""
+
+SCHEMA = {
+    "type": "object",
+    "properties": {
+        "examples": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "block": {"type": "integer"},
+                    "inline": {"type": "string"},
+                    "runs": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "part": {"enum": ["a", "b"]},
+                                "answer": {"type": "string"},
+                                "settings": {"type": "object", "additionalProperties": {"type": "string"}},
+                            },
+                            "required": ["part", "answer"],
+                        },
+                    },
+                },
+                "required": ["runs"],
+            },
+        }
+    },
+    "required": ["examples"],
+}
+
+PRE = re.compile(r"<pre><code>(.*?)</code></pre>", re.S)
+
+
+def lists_examples(ans: Path) -> bool:
+    """Any line but `input`, including `# no examples`."""
+    return ans.exists() and any(
+        line.split() and line.split()[0] != "input" for line in ans.read_text().splitlines()
+    )
+
+
+def main() -> None:
+    day, parts = Path(sys.argv[1]), sys.argv[2]
+    page = (day / "puzzle.html").read_text()
+    shown = parts[: page.count('<article class="day-desc">')]
+    todo = [p for p in shown if not lists_examples(day / f"{p}.ans")]
+    if not todo:
+        return
+
+    blocks = [html.unescape(re.sub(r"<[^>]+>", "", b)) for b in PRE.findall(page)]
+    counter = iter(range(1, len(blocks) + 1))
+    numbered = PRE.sub(lambda m: f"<p>[block {next(counter)}]</p>{m.group(0)}", page)
+
+    print(f"  asking claude for part {' and '.join(todo)} examples…", flush=True)
+    out = subprocess.run(
+        ["claude", "-p", "--model", "haiku", "--tools", "", "--no-session-persistence",
+         "--output-format", "json", "--json-schema", json.dumps(SCHEMA),
+         PROMPT.format(parts=" and ".join(todo))],
+        input=numbered, capture_output=True, text=True, check=True,
+    )
+    examples = json.loads(out.stdout)["structured_output"]["examples"]
+
+    # Reuse an existing input with the same text; otherwise the next free exampleN name.
+    known = {f.read_text().rstrip("\n"): f.stem for f in day.glob("*.txt") if f.stem != "input"}
+
+    def name_for(text: str) -> str:
+        key = text.rstrip("\n")
+        if key not in known:
+            n = 1
+            while (day / f"example{n if n > 1 else ''}.txt").exists():
+                n += 1
+            known[key] = f"example{n if n > 1 else ''}"
+            (day / f"{known[key]}.txt").write_text(key + "\n")
+            print(f"+ {known[key]}.txt")
+        return known[key]
+
+    lines: dict[str, list[str]] = {p: [] for p in todo}
+    for ex in examples:
+        block = ex.get("block")
+        text = blocks[block - 1] if isinstance(block, int) and 0 < block <= len(blocks) else ex.get("inline", "")
+        runs = [r for r in ex["runs"] if r["part"] in todo and r["answer"].strip() and not re.search(r"\s", r["answer"].strip())]
+        if not text.strip() or not runs:
+            continue
+        name = name_for(text)
+        for r in runs:
+            settings = " ".join(
+                re.sub(r"\W", "_", k.lower()) + "=" + str(v).strip()
+                for k, v in sorted((r.get("settings") or {}).items())
+            )
+            lines[r["part"]].append(" ".join(x for x in (name, settings, r["answer"].strip()) if x))
+
+    for p in todo:
+        with (day / f"{p}.ans").open("a") as f:
+            for line in lines[p] or ["# no examples"]:
+                f.write(line + "\n")
+                print(f"+ {p}.ans {line}")
+
+
+if __name__ == "__main__":
+    main()

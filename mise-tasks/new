@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+#MISE description="Create a solution from the template; part b copies part a"
+#USAGE arg "[target]" help="12a, 12b.rs, 2022/5a; the next step if omitted"
+set -euo pipefail
+source "$(dirname "$0")/lib.sh"
+
+resolve_next "${1:-}"
+echo "→ $file"
+[[ -f $file ]] && exit 0
+
+src=template.$lang
+[[ $part == b && -f $year/day$day/a.$lang ]] && src=$year/day$day/a.$lang
+[[ -f $src ]] || die "No template.$lang"
+
+# Cargo only builds binaries it knows; rust-analyzer needs the entry from the start.
+if [[ $lang == rs ]]; then
+    cargo=$year/Cargo.toml bin=day$day-$part
+    [[ -f $cargo ]] || die "No $cargo; create the year's crate first"
+    if ! grep -q "name = \"$bin\"" "$cargo"; then
+        printf '\n[[bin]]\nname = "%s"\npath = "day%s/%s.rs"\n' "$bin" "$day" "$part" >>"$cargo"
+        echo "+ [[bin]] $bin in $cargo"
+    fi
+fi
+
+mkdir -p "$year/day$day"
+cp "$src" "$file"
+echo "+ $file (from $src)"

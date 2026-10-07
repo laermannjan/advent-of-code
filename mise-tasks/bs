@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+#MISE description="Set up the next step: load, extract examples, create the solution"
+#USAGE arg "[target]" help="3, 3b, 3.rs, 2022/5; the next step if omitted"
+set -euo pipefail
+source "$(dirname "$0")/lib.sh"
+
+# Part a may have been solved in the browser: refresh the newest day's answers first,
+# so the next step is its part b rather than the next day.
+if [[ -z ${1:-} ]]; then
+    resolve_next ""
+    s=$(newest $(solutions "$year"))
+    if [[ $s =~ day([0-9][0-9])/a\. ]] && ((10#${BASH_REMATCH[1]} != $(last_day "$year"))) &&
+        ! has_line "$year/day${BASH_REMATCH[1]}/a.ans" input; then
+        mise run -q load "$year/$((10#${BASH_REMATCH[1]}))"
+    fi
+fi
+
+resolve_next "${1:-}"
+target=$year/$((10#$day))$part.$lang
+mise run -q load "$target"
+mise run -q extract "$target"
+mise run -q new "$target"

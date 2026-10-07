@@ -100,7 +100,7 @@ Tasks never overwrite user content (solutions, examples, `.ans` lines); reruns a
 | `extract <day>` | for each part shown in `puzzle.html` whose `.ans` has no example line and no `# no examples`: Claude picks the example code blocks and, per block, a list of (part, settings, answer) entries, so a series like 2024/11 ("after 1..6 blinks", "after 25 blinks") yields one line per step; the task copies the blocks verbatim (tags stripped, entities unescaped) to free names, skips inputs already present by content, appends lines |
 | `new <solution>` | copy template (part b copies a); for Rust also add the `[[bin]]` entry |
 | `exec:<lang> <file>` | run one file, stdin to stdout, in the year dir (hidden) |
-| `bs [target]` | `load`, `extract`, `new` |
+| `bs [target]` | `load`, `extract`, `new`; without a target it first refreshes the newest day's answers, so a part a solved in the browser leads to part b |
 | `run [target] [input]` | see below |
 | `submit [target]` | run input; take stdout if it is one line, else ask; confirm y/N; post; `load` to record the accepted answer |
 | `check [target]` | compare every solution against its `input` line; all years without target; lists parts without an answer; never fetches |
@@ -119,7 +119,7 @@ Settings for own runs come from the shell: `factor=100 aoc run 3b < custom.txt`.
 
 ## Wiring
 
-- `[shell_alias] aoc = "mise run"`. Tasks are bash files in `mise-tasks/` with `#USAGE` args; shared code (target resolution, `last_day`, `.ans` parsing) in `mise-tasks/lib.sh`.
+- `[shell_alias] aoc = "mise run"`. Tasks are bash files in `mise-tasks/` with `#USAGE` args; shared code (target resolution, `last_day`, `.ans` helpers) in `mise-tasks/lib.sh`. `extract` hands HTML and JSON to `mise-tasks/extract.py` (stdlib only). Helpers are not executable, so mise does not list them as tasks. All bash targets 3.2 (macOS `/bin/bash`).
 - Global `PYTHONPATH` stays in root `mise.toml`: pyright needs it when its root is a year dir.
 - Language adapters in root `mise.toml`; a year overrides one by defining the same task in its own `mise.toml`. Settings pass through as env, so adapters forward nothing:
 
@@ -162,4 +162,4 @@ Verified in scratch dirs (mise 2026.10.3, fish): root task overridden by year `m
 
 ## Phases
 
-A (done): `exec:*`, target resolution, `run`. B (done): migration of existing data, strays. C: `load`, `extract`, `new`, `bs`. D: `submit`, `check`, backfill. E: templates, nvim, README. Each phase is tested on real days and reviewed before the next.
+A (done): `exec:*`, target resolution, `run`. B (done): migration of existing data, strays. C (done, tested offline with a fake AoC and a fake `claude`): `load`, `extract`, `new`, `bs`. D: `submit`, `check`, backfill. E: templates, nvim, README. Each phase is tested on real days and reviewed before the next.
