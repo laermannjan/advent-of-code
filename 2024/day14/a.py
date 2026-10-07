@@ -1,13 +1,11 @@
+import os
 import re
 import sys
 
 from utils import input
 
-WIDTH = 101
-HEIGHT = 103
-
-# WIDTH = 11
-# HEIGHT = 7
+WIDTH = int(os.environ.get("width", 101))
+HEIGHT = int(os.environ.get("height", 103))
 
 WMID = WIDTH // 2
 HMID = HEIGHT // 2

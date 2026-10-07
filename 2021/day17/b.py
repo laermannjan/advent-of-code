@@ -155,4 +155,4 @@ class ProbeLauncher:
 
 
 launcher = ProbeLauncher.from_file()
-print(launcher.valid_trajectories, file=sys.stderr)
+print(len(launcher.valid_trajectories), file=sys.stderr)

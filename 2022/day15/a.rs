@@ -188,7 +188,7 @@ fn parse_input() -> Vec<Scan> {
 
 fn main() -> io::Result<()> {
     let scans = parse_input();
-    let y = if cfg!(test) { 10 } else { 2_000_000 };
+    let y = std::env::var("row").map_or(2_000_000, |v| v.parse().unwrap());
     let mut scan_ranges = ScanRanges::new(i32::MIN, i32::MAX);
     for scan in scans {
         // exclude the beacon from the scan ranges

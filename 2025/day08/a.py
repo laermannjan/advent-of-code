@@ -1,3 +1,4 @@
+import os
 import sys
 from itertools import combinations
 from math import prod
@@ -15,7 +16,7 @@ def main():
     pairs = sorted([(a, b) for a, b in combinations(points, 2)], key=lambda p: dist(*p))
     circuits = []
 
-    for a, b in pairs[:1000]:  # NOTE: change to 10 for example
+    for a, b in pairs[: int(os.environ.get("pairs_to_connect", 1000))]:
         print(f"{a=}, {b=}")
 
         a_in, b_in = None, None

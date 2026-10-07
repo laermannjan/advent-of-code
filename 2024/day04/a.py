@@ -4,8 +4,9 @@ from itertools import product
 from utils import input
 
 grid = list(input.lines())
+coords = [((r, c), ch) for r, line in enumerate(grid) for c, ch in enumerate(line)]
 cnt = 0
-for (row, col), letter in input.coords():
+for (row, col), letter in coords:
     if letter != "X":
         continue
     for dr, dc in product([-1, 0, 1], repeat=2):

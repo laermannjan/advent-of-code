@@ -28,4 +28,4 @@ def get_low_points(heightmap):
 
 heightmap = np.array([[int(x) for x in row] for row in input.lines()])
 low_points = get_low_points(heightmap)
-print(sum([heightmap[lp] + 1 for lp in low_points]), sys.stderr)
+print(sum([heightmap[lp] + 1 for lp in low_points]), file=sys.stderr)

@@ -41,4 +41,4 @@ for line in input.lines():
     }
 
     decodes.append(int("".join([str(sig2digi[o]) for o in outputs])))
-print(decodes, file=sys.stderr)
+print(sum(decodes), file=sys.stderr)
