@@ -1,0 +1,17 @@
+# Defaults for new years. uv pins Python via YEAR/.python-version, other tools
+# are pinned in YEAR/mise.toml; go.mod and Cargo edition build fine on latest.
+[tools]
+python = "latest"
+uv = "latest"
+go = "latest"
+rust = "latest"
+zig = "latest"
+lua = "5.4"
+
+[env]
+PYTHONPATH = "{{config_root}}" # solutions import `utils` from the repo root
+AOC_YEAR = { default = "{{ now() | date(format='%Y') }}" }
+AOC_LANG = { default = "py" }
+
+[shell_alias]
+aoc = "mise run"
