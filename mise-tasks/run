@@ -60,6 +60,10 @@ done
 if ((${#sel[@]} == 0)); then
     if [[ -n $name ]]; then
         files=("$dir/$name.txt")
+    elif grep -q '^# no examples' "$ans" 2>/dev/null; then
+        echo "→ $file"
+        echo "  no examples for part $part; run the input: aoc run $year/$((10#$day))$part input"
+        exit 0
     else
         files=("$dir"/example*.txt)
     fi
@@ -95,10 +99,12 @@ for i in "${sel[@]}"; do
         status=${PIPESTATUS[0]}
     } 3>"$out"
 
-    whole=$(trim "$(cat "$out")")
+    # Answers are one line: compare the last non-blank lines only. Never load the whole
+    # output into bash; an old debug dump can be a gigabyte (2023/16b).
+    out_lines=$(grep -c -v '^[[:space:]]*$' "$out")
     last_out=$(trim "$(grep -v '^[[:space:]]*$' "$out" | tail -1)")
     last_err=$(trim "$(grep -v '^[[:space:]]*$' "$err" | tail -1)")
-    if [[ -n $whole && $whole != *$'\n'* ]]; then got=$whole; elif [[ -n $last_out ]]; then got=$last_out; else got=$last_err; fi
+    if [[ -n $last_out ]]; then got=$last_out; else got=$last_err; fi
     ((${#got} > 40)) && got="${got:0:39}…"
 
     # Legacy solutions answer on the last stdout or stderr line; say which matched.
@@ -106,10 +112,12 @@ for i in "${sel[@]}"; do
         printf '✗ %-16s %s\n' "exit $status" "$label" && fail=1
     elif [[ $want == "?" ]]; then
         printf '· %-16s %s\n' "$got" "$label"
-    elif [[ $want == "$whole" ]]; then
-        printf '✓ %-16s %s\n' "$want" "$label"
     elif [[ $want == "$last_out" ]]; then
-        printf '✓ %-16s %s (last stdout line)\n' "$want" "$label"
+        if ((out_lines == 1)); then
+            printf '✓ %-16s %s\n' "$want" "$label"
+        else
+            printf '✓ %-16s %s (last stdout line)\n' "$want" "$label"
+        fi
     elif [[ $want == "$last_err" ]]; then
         printf '✓ %-16s %s (last stderr line)\n' "$want" "$label"
     else
