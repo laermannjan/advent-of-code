@@ -108,14 +108,13 @@ func main() {
 
 	seen := map[SeenItem]bool{}
 
-	i := 0
 	for len(q) > 0 {
 		fmt.Printf("%v, %v", q[0], len(q))
 		item := heap.Pop(&q).(QItem)
 
 		if item.pos.Equal(end) {
-			print(i)
 			fmt.Fprintln(os.Stderr, item.heatLoss)
+			return
 		}
 
 		seenItem := SeenItem{

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"lj/utils"
 	"os"
+	"strconv"
 )
 
 type position struct {
@@ -67,5 +68,9 @@ func compute_galaxy_dists(input utils.Input, expansion_factor int) int {
 
 func main() {
 	input := utils.NewStdinInput()
-	fmt.Fprintln(os.Stderr, compute_galaxy_dists(input, 1e6))
+	factor, err := strconv.Atoi(os.Getenv("expansion_factor"))
+	if err != nil {
+		factor = 1e6
+	}
+	fmt.Fprintln(os.Stderr, compute_galaxy_dists(input, factor))
 }

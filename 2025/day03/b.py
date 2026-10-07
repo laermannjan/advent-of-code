@@ -11,7 +11,7 @@ def main():
         indices = list(range(len(bats)))
         sorted_indices = sorted(indices, key=lambda i: -bats[i])
 
-        bats_left = 2
+        bats_left = 12
         min_index = -1
 
         for i in reversed(range(bats_left)):

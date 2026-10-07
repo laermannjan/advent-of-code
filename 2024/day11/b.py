@@ -36,7 +36,7 @@ def main():
         print(f"OG STONE {stone=}")
         n_stones += count(stone, BLINKS)
 
-    print(f"{n_stones} - after {BLINKS} blinks", file=sys.stderr)
+    print(n_stones, file=sys.stderr)
 
 
 if __name__ == "__main__":

@@ -1,12 +1,12 @@
+import os
 import sys
 from collections import deque
 
 from utils import input
 
-DIM = 71
+DIM = int(os.environ.get("grid_size", 71))
 BYTES = 991024
 
-# DIM = 7
 # BYTES = 12
 
 

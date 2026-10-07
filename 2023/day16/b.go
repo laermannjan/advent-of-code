@@ -59,7 +59,6 @@ func (g *Grid) move(pos Position, d Direction) (Position, error) {
 func (g *Grid) next(item Item) []Item {
 	next_items := []Item{}
 
-	fmt.Println("checking", item)
 
 	switch symbol := (*g)[item.p.row][item.p.col]; symbol {
 	case '/':
@@ -138,7 +137,6 @@ func (g *Grid) next(item Item) []Item {
 
 	}
 
-	fmt.Println("next items", next_items)
 	return next_items
 }
 
@@ -172,7 +170,6 @@ func main() {
 		n_energized := 1
 
 		for len(queue) > 0 {
-			fmt.Println("queue", queue)
 			item := queue[0]
 			queue = queue[1:]
 
@@ -183,7 +180,6 @@ func main() {
 
 			for _, next_item := range grid.next(item) {
 				if _, ok := processed[next_item]; !ok {
-					fmt.Println("adding", next_item)
 					processed[next_item] = true
 					queue = append(queue, next_item)
 				}
