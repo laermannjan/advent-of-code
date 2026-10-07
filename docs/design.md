@@ -149,12 +149,12 @@ Verified in scratch dirs (mise 2026.10.3, fish): root task overridden by year `m
 ## Migration
 
 - Restore `utils/misc.py` from `python/adventofcode/lib.py` at `28afd2f^` (7 files in 2021 import it; the old `utils/misc.py` was always empty).
-- Delete strays: `2024/day0{1..6}/main.py` (import deleted `utils.execute`), `2023/day04/main.go` (uses missing `utils.Day`), `2021/day0{2..5}/0N.rs` (not in Cargo.toml), empty `2025/day22/`.
+- Delete strays: `2024/day0{1..6}/main.py` (import deleted `utils.execute`), `2023/day04/main.go` (uses missing `utils.Day`), `2023/day18/main.go` (two `main` functions), `2021/day0{2..5}/0N.rs` (not in Cargo.toml), empty `2025/day22/`.
 - Turn the 16 `solution*.txt` into `.ans` lines and drop duplicate example inputs. Series become one line per step with settings (2024/11: `example blinks=6 22`, `example 55312`); an old solution that hardcodes the value fails those lines until it reads the setting from env.
 - Mark ASCII-art parts `?` (2021/13b, 2022/10b).
 - Backfill `input` lines: `load` over every day with a solution, one request per second:
   `bash -c 'for d in 20*/day*; do ls $d/[ab].* >/dev/null 2>&1 || continue; mise run -q load ${d%%/*}/$((10#${d##*day})); sleep 1; done'`
-- Templates: answer to stdout, `dbg` in Python, Go compiles and carries `//go:build ignore`; same line added to 2023 Go files.
+- Templates: answer to stdout, `dbg` in Python (`utils/__init__.py`), Go compiles and carries `//go:build ignore`; same line added to 2023 Go files. Repair `2023/day17/b.go`, whose first line lost `pack` in 5237ccc.
 
 ## TODO
 
@@ -163,4 +163,4 @@ Verified in scratch dirs (mise 2026.10.3, fish): root task overridden by year `m
 
 ## Phases
 
-A (done): `exec:*`, target resolution, `run`. B (done): migration of existing data, strays. C (done, tested offline with a fake AoC and a fake `claude`): `load`, `extract`, `new`, `bs`. D: `submit`, `check` (done, tested offline), backfill (needs the cookie). E: templates, nvim, README. Each phase is tested on real days and reviewed before the next.
+A (done): `exec:*`, target resolution, `run`. B (done): migration of existing data, strays. C (done, tested offline with a fake AoC and a fake `claude`): `load`, `extract`, `new`, `bs`. D: `submit`, `check` (done, tested offline), backfill (pending). E (done): templates, nvim, README. Each phase is tested on real days and reviewed before the next.
