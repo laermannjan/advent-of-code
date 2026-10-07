@@ -20,7 +20,9 @@ List the example puzzle inputs for part(s) {parts} and every expected answer the
 - The page sometimes wraps one long input line over several lines for display. Such a block is not a valid input; leave it out.
 - Refer to an example in a code block by its number. For an example given inline in the text, copy it into "inline" exactly.
 - One run per stated answer: part ("a" = part 1, "b" = part 2) and the answer exactly as it would be submitted.
-- settings: only values the example uses that differ from the real puzzle and that the input itself does not contain, such as a grid size or a number of steps. Never a rule of the puzzle itself. Lowercase snake_case names. Usually empty.
+- Only answers the text states for the same question the real puzzle asks. Never compute, count or sum an answer yourself; a number for a different question (e.g. "exactly" where the puzzle asks "at least") is not an answer.
+- settings: only values the example uses that differ from the real puzzle and that the input itself does not contain, such as a grid size or a number of steps. Never a rule of the puzzle itself, and never a value the real puzzle uses too. Usually empty.
+- Name a setting after the word the puzzle text itself uses for that quantity ("after 6 blinks" → blinks, "the row where y=10" → row, "11 tiles wide" → width), lowercase snake_case, so a reader of the story recognises it. If the text has no word for it, choose a terse, descriptive, intuitive name whose value reads unambiguously ("coordinates range from 0 to 6" → max_coordinate=6, not size). Use the same name in both parts.
 - If the text states answers for several settings (for example after 1, 2 and 6 steps), add one run per stated answer.
 - Leave out examples whose answer the text does not state."""
 

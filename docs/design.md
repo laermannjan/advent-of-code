@@ -140,7 +140,8 @@ run = 'cargo run -qr --bin "$(dirname {{usage.file}})-$(basename {{usage.file}} 
 ```
 
 - Env: only `AOC_COOKIE`, in `mise.local.toml` (globally gitignored). `AOC_YEAR`, `AOC_LANG` removed.
-- `extract`: `claude -p --model sonnet --tools "" --output-format json --json-schema ...` on the numbered code blocks; it returns block indices, answers per part and only settings the input does not contain. The task writes all files. Traps the prompt names, all seen in the first full run (Haiku, 94 days): part 2 drawings of an example (2021/15 tiled, 2023/12 unfolded, 2024/15 widened), display-wrapped input lines (2021/08, 2021/20), the account's own answer taken for the example's (2022/10b). AoC HTML quirks handled in code: `<` and `>` unescaped inside code blocks (2023/19), a block closed as `</pre></code>` (2022/03).
+- Setting names: the word the puzzle text uses (`blinks`, `row`, `width`, `connections`, `expansion` from "Cosmic Expansion"); if the text has none, a terse name whose value reads unambiguously (`max_coordinate=6` for "coordinates range from 0 to 6", not `size`). Settings equal to the real puzzle's value are left out, except inside a series (2021/06 `days=18`, `days=80`).
+- `extract`: `claude -p --model sonnet --tools "" --output-format json --json-schema ...` on the numbered code blocks; it returns block indices, answers per part and only settings the input does not contain. The task writes all files. Traps the prompt names, all seen in the first full run (Haiku, 94 days): part 2 drawings of an example (2021/15 tiled, 2023/12 unfolded, 2024/15 widened), display-wrapped input lines (2021/08, 2021/20), the account's own answer taken for the example's (2022/10b). Sonnet re-run on all days (2026-10-07): names stable when the text has a word for the setting, drifting otherwise (2023/11: `times_larger`, `expansion`); selection on long series varies between runs (2024/11 once took the illustration block); it still picks display-wrapped blocks (2021/08, 2021/20) and keeps answering a different question on 2024/20 (set to `# no examples` by hand). Wrong lines surface as failing examples in `run`; fix them by hand. AoC HTML quirks handled in code: `<` and `>` unescaped inside code blocks (2023/19), a block closed as `</pre></code>` (2022/03).
 - curl sends a User-Agent with the repo URL (AoC automation rules); backfill loops are throttled.
 - nvim keybinds pass `%`.
 
@@ -167,7 +168,7 @@ A (done): `exec:*`, target resolution, `run`. B (done): migration of existing da
 
 ## Archive state (2026-10-07)
 
-After backfill and a full extract, every solution has its accepted answer. `aoc check`: 194 of 200 pass, 1 unchecked (2021/13b), 5 known failures below. Examples: 231 pass, 7 fail (the known ones), 7 unchecked, 10 parts without examples. Fixed on the way: 2024/04 (read stdin twice), 2025/03b (left at the part a value), settings read from env instead of hardcoded (2022/15a, 2023/11b, 2024/14a, 2024/18, 2025/08a), answers printed in a way checks cannot read (2021/08b, 2021/09a, 2021/17b, 2023/17, 2024/11b).
+After backfill and a full extract, every solution has its accepted answer. `aoc check`: 194 of 200 pass, 1 unchecked (2021/13b), 5 known failures below. Examples (Sonnet extraction): 233 pass, 6 fail (the known ones), 3 unchecked, 11 parts without examples. Fixed on the way: 2024/04 (read stdin twice), 2025/03b (left at the part a value), settings read from env instead of hardcoded (2022/15a, 2023/11b, 2024/14a, 2024/18, 2025/08a), answers printed in a way checks cannot read (2021/08b, 2021/09a, 2021/17b, 2023/17, 2024/11b), 2024/10a crashing on the `.` tiles of the puzzle's small examples.
 
 Known failures, left as they are:
 
@@ -177,4 +178,4 @@ Known failures, left as they are:
 - 2024/01 Zig: Zig 0.13 no longer links on current macOS; port to a current Zig.
 - 2022/10b: `todo!()`.
 
-Unchecked (`?`): ASCII-art answers (2021/13b, 2022/10b; the letters are kept as a comment), and examples that solutions written for the real input cannot solve (2024/08b example2, 2024/17b, 2024/23b, 2025/12a).
+Unchecked (`?`): ASCII-art answers (2021/13b, 2022/10b; the letters are kept as a comment), and examples that solutions written for the real input cannot solve (2024/17b, 2024/23b, 2025/12a).
