@@ -189,7 +189,7 @@ fn parse_input() -> Vec<Scan> {
 fn main() -> io::Result<()> {
     let scans = parse_input();
     let lower = 0;
-    let upper = if cfg!(test) { 20 } else { 4_000_000 };
+    let upper = std::env::var("max_coordinate").map_or(4_000_000, |v| v.parse().unwrap());
 
     for y in lower..=upper {
         let mut scan_ranges = ScanRanges::new(lower, upper);
