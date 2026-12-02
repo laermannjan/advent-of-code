@@ -57,7 +57,7 @@ example2  blinks=25  55312
 | `aoc bs [target]` | `load`, `extract`, `new` for the next step |
 | `aoc load [target]` | fetch input, puzzle and accepted answers |
 | `aoc extract [target]` | write example inputs and answers from the puzzle |
-| `aoc new [target]` | create a solution from `template.*` (part b copies a) |
+| `aoc new [target]` | create a solution from `template.*` (part b copies a); the first in a year and language also sets up the year's project |
 | `aoc run [target] [input]` | run against all examples, one input (`input`, `example2`), or stdin |
 | `aoc submit [target]` | run on the input, confirm, submit |
 | `aoc check [target]` | compare solutions with accepted answers; never fetches |

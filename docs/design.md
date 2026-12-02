@@ -108,7 +108,7 @@ Tasks never overwrite user content (solutions, examples, `.ans` lines; `load` on
 |---|---|
 | `load <day>` | `input.txt` if missing; `puzzle.html` unless it already shows every answer; the accepted answer from "Your puzzle answer was", added to the part's `input` line (or as a new `input` line) |
 | `extract <day>` | for each part shown in `puzzle.html` whose `.ans` has no example line and no `# no examples`: Claude returns the part's question, its parameters with their real values, and one run per stated answer (quote, block or inline example, parameter values, answer), so a series like 2024/11 ("after 1 blink", "after 6", "after 25") yields one line per step; the task drops parameters that do not vary, copies the blocks verbatim (tags stripped, entities unescaped) to free names, skips inputs already present by content, writes the `input` line with the parameters and appends the runs |
-| `new <solution>` | copy template (part b copies a); for Rust also add the `[[bin]]` entry |
+| `new <solution>` | copy template (part b copies a); for Rust also add the `[[bin]]` entry; the first solution of a language in a year creates the year's project (see Toolchain versions) |
 | `exec:<lang> <file>` | run one file, stdin to stdout, in the year dir (hidden) |
 | `bs [target]` | `load`, `extract`, `new`; without a target it first refreshes the newest day's answers, so a part a solved in the browser leads to part b |
 | `run [target] [input]` | see below |
@@ -167,6 +167,7 @@ Old solutions must keep running. A language is pinned only where new versions br
 - Rust: edition and `Cargo.lock`, run on the newest stable (2026-12-02: 2021 and 2022 give the same results on 1.100.1 as on 1.98.1). If a year breaks, pin it in `YEAR/mise.toml` (`rust = "1.98"`), not in `rust-toolchain.toml`: mise sets `RUSTUP_TOOLCHAIN`, which overrides that file.
 - Zig: exact version in `YEAR/mise.toml` (2024: `0.17`); it breaks code with nearly every release and has no version file of its own. Lua: `5.4`, same file.
 - Root `mise.toml`: `latest` for every tool, the default for a new year. No `mise.lock` (removed 2026-12-02): it pinned only patch levels, froze `latest` at the day it was written, and printed a `lock rust@…` line on every run, because core:rust records no download URL and the entry never completes.
+- `new` writes the year's project when a language's first solution in it is created, with the language's own tools: Python `uv init --bare` and `uv python pin` with the current minor (`mise latest python`); Go `go mod init` (the `go` line is the current Go) with `lj/utils` replaced by `../utils`; Rust a `Cargo.toml` with edition 2024, `../utils/lib.rs` as its library and `itertools`. Zig and Lua have no template, so their pins are written by hand.
 - Pins decay too: an old toolchain stops working on a newer OS (Zig 0.13 no longer links on current macOS). Then port the solution instead of keeping the toolchain alive, and move the pin (2024/01 went from 0.13 to 0.17 on 2026-12-02).
 - Cached builds in `target/` hide a broken toolchain or linker (2026-12-02: an unaccepted Xcode license broke every fresh Rust build while `aoc check` passed). `cargo clean` before a full check when it matters.
 
