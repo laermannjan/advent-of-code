@@ -158,6 +158,18 @@ run = 'cargo run -qr --bin "$(dirname {{usage.file}})-$(basename {{usage.file}} 
 
 Verified in scratch dirs (mise 2026.10.3, fish): root task overridden by year `mise.toml`; `dir = "{{cwd}}"` runs in the `-C` dir with year pins applied; stdout captured clean, stderr to terminal; `MISE_ORIGINAL_CWD`; env parameters reach the solution through `mise run` and fish's `key=value cmd` prefix; `claude -p --json-schema` extraction (8 s, $0.03).
 
+## Toolchain versions
+
+Old solutions must keep running. A language is pinned only where new versions break old code, in the file its own tooling reads; everything else runs on the newest toolchain, and `aoc check` catches breakage.
+
+- Python: `YEAR/.python-version` (minor version) and `uv.lock`. uv installs the interpreter itself, whatever mise provides. Minor versions remove things.
+- Go: the `go` line in `go.mod`, run on the newest Go. Go promises compatibility, the `go` line keeps old behaviour (GODEBUG defaults), and `GOTOOLCHAIN=auto` fetches a newer Go if a module requires one.
+- Rust: edition and `Cargo.lock`, run on the newest stable (2026-12-02: 2021 and 2022 give the same results on 1.100.1 as on 1.98.1). If a year breaks, pin it in `YEAR/mise.toml` (`rust = "1.98"`), not in `rust-toolchain.toml`: mise sets `RUSTUP_TOOLCHAIN`, which overrides that file.
+- Zig: exact version in `YEAR/mise.toml` (2024: `0.13`); it breaks code with nearly every release and has no version file of its own. Lua: `5.4`, same file.
+- Root `mise.toml`: `latest` for every tool, the default for a new year. No `mise.lock` (removed 2026-12-02): it pinned only patch levels, froze `latest` at the day it was written, and printed a `lock rust@…` line on every run, because core:rust records no download URL and the entry never completes.
+- Pins decay too: an old toolchain stops working on a newer OS (Zig 0.13 no longer links on current macOS). Then port the solution instead of keeping the toolchain alive.
+- Cached builds in `target/` hide a broken toolchain or linker (2026-12-02: an unaccepted Xcode license broke every fresh Rust build while `aoc check` passed). `cargo clean` before a full check when it matters.
+
 ## Migration
 
 - Restore `utils/misc.py` from `python/adventofcode/lib.py` at `28afd2f^` (7 files in 2021 import it; the old `utils/misc.py` was always empty).
