@@ -9,13 +9,15 @@ source "$(dirname "$0")/lib.sh"
 resolve_solution "${1:-}"
 dir=$year/day$day ans=$dir/$part.ans target=$year/$((10#$day))
 echo "→ $file"
-has_line "$ans" input && die "Already solved: $(grep -E '^[[:space:]]*input' "$ans" | tr -s ' ')"
+solved "$ans" && die "Already solved: $(grep -E '^[[:space:]]*input' "$ans" | tr -s ' ')"
 [[ -f $dir/input.txt ]] || mise run -q load "$target"
 
-# Settings in the .ans are for examples; keep leftover shell values away from the real input.
-keys=$(awk '!/^[[:space:]]*#/ { for (i = 2; i < NF; i++) { split($i, kv, "="); print kv[1] } }' "$ans" 2>/dev/null || true)
+# Parameters from the input line; unset the examples' others so shell values can't leak in.
+keys=$(awk '!/^[[:space:]]*#/ { for (i = 2; i <= NF; i++) if ($i ~ /=/) { split($i, kv, "="); print kv[1] } }' "$ans" 2>/dev/null || true)
+params=$(awk '$1 == "input" { for (i = 2; i <= NF; i++) if ($i ~ /=/) print $i }' "$ans" 2>/dev/null || true)
 out=$(
     unset $keys
+    for kv in $params; do export "$kv"; done
     mise -C "$year" run -q "exec:$lang" "day$day/$part.$lang" <"$dir/input.txt"
 ) || die "Solution failed"
 

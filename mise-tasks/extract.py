@@ -1,8 +1,8 @@
 """Turn a day's puzzle.html into example inputs and .ans lines; run by the extract task.
 
-Claude only picks which code blocks are examples and what answers the text states for
-them. This script copies the blocks verbatim and writes every file.
-Usage: extract.py DAY_DIR PARTS   (PARTS: "ab", or "a" on the last day)
+Claude only picks which code blocks are examples, their parameters and the answers the
+text states for them. This script copies the blocks verbatim and writes every file.
+Usage: extract.py DAY_DIR PARTS [MODEL]   (PARTS: "ab", or "a" on the last day)
 """
 
 import html
@@ -10,50 +10,85 @@ import json
 import re
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
-PROMPT = """This is an Advent of Code puzzle page. Its code blocks are numbered [block N].
-List the example puzzle inputs for part(s) {parts} and every expected answer the text states for them.
+SYSTEM = """You turn Advent of Code puzzle pages into test cases. A part's solution is a
+function: puzzle input → answer, with every rule of that part built in. A correct
+solution must pass every test case, so take only what the text states."""
 
-- An example is a complete puzzle input in the same format as the real input. Ignore blocks that show intermediate states, explanations or outputs.
-- Part 2 often shows a transformed version of an example (expanded, tiled, unfolded, widened, or annotated with markers). That is not an input: give part 2's answer on the original example's block.
-- The page sometimes wraps one long input line over several lines for display. Such a block is not a valid input; leave it out.
-- Refer to an example in a code block by its number. For an example given inline in the text, copy it into "inline" exactly.
-- One run per stated answer: part ("a" = part 1, "b" = part 2) and the answer exactly as it would be submitted.
-- Only answers the text states for the same question the real puzzle asks. Never compute, count or sum an answer yourself; a number for a different question (e.g. "exactly" where the puzzle asks "at least") is not an answer.
-- settings: only values the example uses that differ from the real puzzle and that the input itself does not contain, such as a grid size or a number of steps. Never a rule of the puzzle itself, and never a value the real puzzle uses too. Usually empty.
-- Name a setting after the word the puzzle text itself uses for that quantity ("after 6 blinks" → blinks, "the row where y=10" → row, "11 tiles wide" → width), lowercase snake_case, so a reader of the story recognises it. If the text has no word for it, choose a terse, descriptive, intuitive name whose value reads unambiguously ("coordinates range from 0 to 6" → max_coordinate=6, not size). Use the same name in both parts.
-- If the text states answers for several settings (for example after 1, 2 and 6 steps), add one run per stated answer.
-- Leave out examples whose answer the text does not state."""
+TASK = """Extract test cases for part {parts}. A test case is an example input, its
+parameter values and the answer the text states for it.{known}
 
+<definitions>
+question: what the part asks about the real input.
+example: an input the text gives, in the real input's format, read unchanged by the
+  function. Part 2 may reuse part 1's examples or add its own. Text the rules produce
+  from an input, such as an unfolded or widened copy, is not an example.
+parameter: a value the function needs besides the input that is not the same for
+  every example and the real input of the part, and that the input does not
+  determine. Name it with the text's word, else a terse descriptive name.
+answer: the example's result to the question, as the text states it.
+</definitions>
+
+<examples>
+<example>Examples exit a maze at speed 1 and 3, the real input at speed 5 → parameter
+  speed, real value 5.</example>
+<example>Example robots move on an 11×7 grid, real ones on 101×103, positions spanning
+  the grid → no parameter, the input implies it.</example>
+<example>Cheats last 2 steps in part 1 and 20 in part 2 → a rule, no parameter.</example>
+<example>A block wraps one long line over several lines for display → not an
+  example.</example>
+<example>Asks how many paths are at least 100 long; the text lists how many are exactly
+  4, 6, 8 long → no answer.</example>
+<example>Asks which byte first blocks the exit → the byte is the answer, not a
+  parameter.</example>
+</examples>
+
+Work through these steps before you answer, for each part:
+1. Copy the question.
+2. List the parameters with their real values.
+3. For each answer the text states, quote its sentence, then give the example (its
+   block number, or inline text copied exactly), its parameter values and the answer.
+4. Check each test case: the quote states this answer to the question, the example is
+   a complete input, and every parameter varies. Fix or drop the ones that fail."""
+
+# Field order is the order the model writes in: question and parameters first, and
+# each run's quote before its answer.
+RUN = {
+    "type": "object",
+    "properties": {
+        "quote": {"type": "string"},
+        "block": {"type": "integer"},
+        "inline": {"type": "string"},
+        "parameters": {"type": "object", "additionalProperties": {"type": "string"}},
+        "answer": {"type": "string"},
+    },
+    "required": ["quote", "parameters", "answer"],
+}
+PARAM = {
+    "type": "object",
+    "properties": {"name": {"type": "string"}, "real": {"type": "string"}},
+    "required": ["name", "real"],
+}
 SCHEMA = {
     "type": "object",
     "properties": {
-        "examples": {
+        "parts": {
             "type": "array",
             "items": {
                 "type": "object",
                 "properties": {
-                    "block": {"type": "integer"},
-                    "inline": {"type": "string"},
-                    "runs": {
-                        "type": "array",
-                        "items": {
-                            "type": "object",
-                            "properties": {
-                                "part": {"enum": ["a", "b"]},
-                                "answer": {"type": "string"},
-                                "settings": {"type": "object", "additionalProperties": {"type": "string"}},
-                            },
-                            "required": ["part", "answer"],
-                        },
-                    },
+                    "part": {"enum": ["a", "b"]},
+                    "question": {"type": "string"},
+                    "parameters": {"type": "array", "items": PARAM},
+                    "runs": {"type": "array", "items": RUN},
                 },
-                "required": ["runs"],
+                "required": ["part", "question", "parameters", "runs"],
             },
         }
     },
-    "required": ["examples"],
+    "required": ["parts"],
 }
 
 # 2022/03 closes a block as </pre></code>, so accept both orders.
@@ -70,8 +105,13 @@ def lists_examples(ans: Path) -> bool:
     )
 
 
+def key(name: str) -> str:
+    return re.sub(r"\W", "_", name.strip().lower())
+
+
 def main() -> None:
     day, parts = Path(sys.argv[1]), sys.argv[2]
+    model = sys.argv[3] if len(sys.argv) > 3 else "opus"
     page = (day / "puzzle.html").read_text()
     shown = parts[: page.count('<article class="day-desc">')]
     todo = [p for p in shown if not lists_examples(day / f"{p}.ans")]
@@ -82,49 +122,86 @@ def main() -> None:
     counter = iter(range(1, len(blocks) + 1))
     numbered = PRE.sub(lambda m: f"<p>[block {next(counter)}]</p>{m.group(0)}", page)
 
+    # Part b is usually extracted after a; reuse a's parameter names.
+    known = ""
+    if "a" not in todo and (day / "a.ans").exists():
+        names = sorted({kv.split("=")[0] for kv in (day / "a.ans").read_text().split() if "=" in kv})
+        if names:
+            known = f"\nPart 1 uses the parameters: {', '.join(names)}."
+    label = " and ".join(f"{'1' if p == 'a' else '2'} ({p})" for p in todo)
+    prompt = f"<puzzle>\n{numbered}\n</puzzle>\n\n" + TASK.format(parts=label, known=known)
+
     print(f"  asking claude for part {' and '.join(todo)} examples…", flush=True)
+    # A neutral cwd and no setting sources keep CLAUDE.md, memory and hooks out.
     out = subprocess.run(
-        ["claude", "-p", "--model", "sonnet", "--tools", "", "--no-session-persistence",
-         "--output-format", "json", "--json-schema", json.dumps(SCHEMA),
-         PROMPT.format(parts=" and ".join(todo))],
-        input=numbered, capture_output=True, text=True, check=True,
+        ["claude", "-p", "--model", model, "--effort", "xhigh", "--tools", "",
+         "--no-session-persistence", "--setting-sources", "", "--strict-mcp-config",
+         "--system-prompt", SYSTEM, "--output-format", "json", "--json-schema", json.dumps(SCHEMA)],
+        input=prompt, capture_output=True, text=True, check=True, cwd=tempfile.gettempdir(),
     )
-    examples = json.loads(out.stdout)["structured_output"]["examples"]
+    result = json.loads(out.stdout)
+    print(f"  ${result.get('total_cost_usd', 0):.2f}")
 
     # Reuse an existing input with the same text; otherwise the next free exampleN name.
-    known = {f.read_text().rstrip("\n"): f.stem for f in day.glob("*.txt") if f.stem != "input"}
+    known_inputs = {f.read_text().rstrip("\n"): f.stem for f in day.glob("*.txt") if f.stem != "input"}
 
     def name_for(text: str) -> str:
-        key = text.rstrip("\n")
-        if key not in known:
+        k = text.rstrip("\n")
+        if k not in known_inputs:
             n = 1
             while (day / f"example{n if n > 1 else ''}.txt").exists():
                 n += 1
-            known[key] = f"example{n if n > 1 else ''}"
-            (day / f"{known[key]}.txt").write_text(key + "\n")
-            print(f"+ {known[key]}.txt")
-        return known[key]
+            known_inputs[k] = f"example{n if n > 1 else ''}"
+            (day / f"{known_inputs[k]}.txt").write_text(k + "\n")
+            print(f"+ {known_inputs[k]}.txt")
+        return known_inputs[k]
 
-    lines: dict[str, list[str]] = {p: [] for p in todo}
-    for ex in examples:
-        block = ex.get("block")
-        text = blocks[block - 1] if isinstance(block, int) and 0 < block <= len(blocks) else ex.get("inline", "")
-        runs = [r for r in ex["runs"] if r["part"] in todo and r["answer"].strip() and not re.search(r"\s", r["answer"].strip())]
-        if not text.strip() or not runs:
+    for part in result["structured_output"]["parts"]:
+        p = part["part"]
+        if p not in todo:
             continue
-        name = name_for(text)
-        for r in runs:
-            settings = " ".join(
-                re.sub(r"\W", "_", k.lower()) + "=" + str(v).strip()
-                for k, v in sorted((r.get("settings") or {}).items())
-            )
-            lines[r["part"]].append(" ".join(x for x in (name, settings, r["answer"].strip()) if x))
+        todo.remove(p)
+        print(f"  part {p}: {part['question']}")
+        real = {key(x["name"]): x["real"].strip() for x in part["parameters"]}
 
-    for p in todo:
+        runs = []
+        for run in part["runs"]:
+            block = run.get("block")
+            text = blocks[block - 1] if isinstance(block, int) and 0 < block <= len(blocks) else run.get("inline", "")
+            answer = run["answer"].strip()
+            if not text.strip() or not answer or re.search(r"\s", answer):
+                continue
+            values = {key(k): str(v).strip() for k, v in run["parameters"].items()}
+            runs.append((name_for(text), values, answer))
+            print(f"    “{run['quote']}”")
+
+        # A parameter varies across the runs and the input; drop the others.
+        vary = [k for k in real if len({real[k]} | {v.get(k, real[k]) for _, v, _ in runs}) > 1]
+        for k in real:
+            if k not in vary:
+                print(f"  dropped {k}={real[k]}: same in every run")
+
+        def params(values: dict) -> str:
+            return " ".join(f"{k}={values.get(k, real[k])}" for k in vary)
+
+        ans = day / f"{p}.ans"
+        old = ans.read_text().splitlines() if ans.exists() else []
+        # Every run lists all parameters, the input line too: the real values. load adds
+        # the accepted answer to it once the part is solved.
+        added = [" ".join(x for x in (n, params(v), a) if x) for n, v, a in runs] or ["# no examples"]
+        if vary:
+            inputs = [l for l in old if l.split()[:1] == ["input"]]
+            accepted = [f for f in inputs[0].split()[1:] if "=" not in f][-1:] if inputs else []
+            old = [l for l in old if l not in inputs]
+            added.insert(0, "  ".join(["input", params({}), *accepted]))
+        ans.write_text("\n".join(old + added) + "\n")
+        for line in added:
+            print(f"+ {p}.ans {line}")
+
+    for p in todo:  # parts the model left out
         with (day / f"{p}.ans").open("a") as f:
-            for line in lines[p] or ["# no examples"]:
-                f.write(line + "\n")
-                print(f"+ {p}.ans {line}")
+            f.write("# no examples\n")
+        print(f"+ {p}.ans # no examples")
 
 
 if __name__ == "__main__":

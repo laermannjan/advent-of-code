@@ -34,8 +34,14 @@ fi
 i=0
 for answer in $(answers); do
     p=$([[ $i == 0 ]] && echo a || echo b)
-    if ! has_line "$dir/$p.ans" input; then
-        echo "input  $answer" >>"$dir/$p.ans"
+    ans=$dir/$p.ans
+    if ! solved "$ans"; then
+        # extract writes the input line with its parameters only; add the answer to it.
+        if grep -qE '^[[:space:]]*input([[:space:]]|$)' "$ans" 2>/dev/null; then
+            awk -v a="$answer" '$1 == "input" { $0 = $0 "  " a } 1' "$ans" >"$ans.tmp" && mv "$ans.tmp" "$ans"
+        else
+            echo "input  $answer" >>"$ans"
+        fi
         echo "+ $p.ans input $answer"
     fi
     i=$((i + 1))

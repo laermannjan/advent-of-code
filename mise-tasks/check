@@ -8,7 +8,7 @@ pass=0 fail=0 open=0 unchecked=0
 for f in $(solutions "$y" "$d" "$p" "$l" | sort); do
     dir=${f%/*} part=${f##*/}
     part=${part%%.*}
-    if [[ ! -f $dir/input.txt ]] || ! has_line "$dir/$part.ans" input; then
+    if [[ ! -f $dir/input.txt ]] || ! solved "$dir/$part.ans"; then
         open=$((open + 1))
         continue
     fi
