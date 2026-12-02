@@ -4,13 +4,14 @@ from collections import deque
 
 from utils import input
 
-DIM = int(os.environ.get("max_coordinate", 70)) + 1
+LINES = input.lines()
+DIM = max(int(v) for line in LINES for v in line.split(",")) + 1
 BYTES = int(os.environ.get("bytes", 1024))
 
 
 def main():
     grid = [["." for _ in range(DIM)] for _ in range(DIM)]
-    for i, line in enumerate(input.lines()):
+    for i, line in enumerate(LINES):
         if i == BYTES:
             break
         x, y = map(int, line.split(","))

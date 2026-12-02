@@ -1,3 +1,4 @@
+import os
 import sys
 
 import numpy as np
@@ -32,7 +33,7 @@ def step(grid):
 
 
 grid = np.array([[int(x) for x in row] for row in input.lines()])
-steps = 100
+steps = int(os.environ.get("steps", 100))
 flashes = []
 
 for s in range(steps):
