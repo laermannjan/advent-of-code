@@ -1,2 +1,2 @@
-input  312
-example bytes=12 max_coordinate=6 22
+input  bytes=1024  312
+example bytes=12 22
