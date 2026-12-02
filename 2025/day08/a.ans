@@ -1,2 +1,2 @@
-input  140008
+input  connections=1000  140008
 example connections=10 40
