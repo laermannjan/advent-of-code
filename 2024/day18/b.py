@@ -1,10 +1,10 @@
-import os
 import sys
 from collections import deque
 
 from utils import input
 
-DIM = int(os.environ.get("max_coordinate", 70)) + 1
+LINES = input.lines()
+DIM = max(int(v) for line in LINES for v in line.split(",")) + 1
 BYTES = 991024
 
 # BYTES = 12
@@ -32,7 +32,7 @@ def reachable(grid):
 
 def main():
     G = [["." for _ in range(DIM)] for _ in range(DIM)]
-    BLOCKS = [tuple(map(int, line.split(","))) for line in input.lines()]
+    BLOCKS = [tuple(map(int, line.split(","))) for line in LINES]
 
     # binary search to find at which byte we cannot reach the goal
     fail_at = len(BLOCKS)
