@@ -12,10 +12,35 @@ src=template.$lang
 [[ $part == b && -f $year/day$day/a.$lang ]] && src=$year/day$day/a.$lang
 [[ -f $src ]] || die "No template.$lang"
 
+# A language's first solution in a year sets up the year's project, pinned to today's
+# version where new versions break old code (docs/design.md, Toolchain versions).
+minor() { mise latest "$1" | cut -d. -f1,2; }
+mkdir -p "$year"
+case $lang in
+py)
+    if [[ ! -f $year/pyproject.toml ]]; then
+        (cd "$year" && uv init -q --bare && uv python pin -q "$(minor python)")
+        echo "+ $year/pyproject.toml, $year/.python-version"
+    fi
+    ;;
+go)
+    if [[ ! -f $year/go.mod ]]; then
+        (cd "$year" && go mod init "$year" 2>/dev/null && go mod edit -require=lj/utils@v0.0.0 -replace=lj/utils=../utils)
+        echo "+ $year/go.mod"
+    fi
+    ;;
+rs)
+    if [[ ! -f $year/Cargo.toml ]]; then
+        printf '[package]\nname = "aoc-%s"\nversion = "0.1.0"\nedition = "2024"\n\n[lib]\nname = "utils"\npath = "../utils/lib.rs"\n' "$year" >"$year/Cargo.toml"
+        (cd "$year" && cargo add -q itertools)
+        echo "+ $year/Cargo.toml"
+    fi
+    ;;
+esac
+
 # Cargo only builds binaries it knows; rust-analyzer needs the entry from the start.
 if [[ $lang == rs ]]; then
     cargo=$year/Cargo.toml bin=day$day-$part
-    [[ -f $cargo ]] || die "No $cargo; create the year's crate first"
     if ! grep -q "name = \"$bin\"" "$cargo"; then
         printf '\n[[bin]]\nname = "%s"\npath = "day%s/%s.rs"\n' "$bin" "$day" "$part" >>"$cargo"
         echo "+ [[bin]] $bin in $cargo"
