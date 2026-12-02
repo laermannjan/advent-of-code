@@ -1,6 +1,7 @@
 import re
 import sys
 from functools import total_ordering
+from itertools import permutations
 from math import ceil, floor
 
 from utils import input
@@ -113,5 +114,5 @@ class SnailfishNumber:
         return self if other == 0 else self.__add__(other)
 
 
-total = sum(SnailfishNumber(num) for num in input.lines())
-print(total.magnitude, file=sys.stderr)
+numbers = [SnailfishNumber(num) for num in input.lines()]
+print(max((x + y).magnitude for x, y in permutations(numbers, 2)), file=sys.stderr)

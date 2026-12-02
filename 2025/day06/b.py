@@ -19,6 +19,7 @@ def main():
             section = []
         else:
             section.append(int("".join(num)))
+    total += op(section)
 
     print(total, file=sys.stderr)
 

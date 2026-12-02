@@ -78,5 +78,5 @@ pub fn main() -> io::Result<()> {
         eprintln!("{}", row.iter().collect::<String>());
     });
 
-    todo!("Read the message from the pixels")
+    Ok(())
 }

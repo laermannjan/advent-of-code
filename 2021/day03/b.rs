@@ -6,9 +6,9 @@ fn most_common_bit(nums: &Vec<u32>, i: usize) -> bool {
     2 * num_ones >= nums.len()
 }
 
-fn filter_bit_criteria(nums: &Vec<u32>, most_common: bool) -> u32 {
+fn filter_bit_criteria(nums: &Vec<u32>, width: usize, most_common: bool) -> u32 {
     let mut nums = nums.to_vec();
-    for i in (0..12).rev() {
+    for i in (0..width).rev() {
         let criterium = most_common_bit(&nums, i) ^ !most_common;
         nums.retain(|n| (n >> i) & 1 == (criterium as u32));
         if nums.len() == 1 {
@@ -25,10 +25,10 @@ fn main() -> io::Result<()> {
     let nums = input.lines()
         .map(|l| u32::from_str_radix(l, 2).unwrap())
         .collect_vec();
-    let most_common = filter_bit_criteria(&nums, true);
-    let least_common = filter_bit_criteria(&nums, false);
+    let width = input.lines().next().unwrap().len();
+    let most_common = filter_bit_criteria(&nums, width, true);
+    let least_common = filter_bit_criteria(&nums, width, false);
 
-    println!("This fails because the test input is only 5 bits, while the puzzle in put has 12. I didn't bother fixing this after the fact.");
     eprintln!("{}", (most_common * least_common) as i32);
     Ok(())
 }
