@@ -28,21 +28,22 @@ target=$year/$((10#$day))
 if [[ $name == input && ! -f $dir/input.txt ]]; then
     mise run -q load "$target" || exit 1
 fi
-if [[ -z $name ]] && ! has_examples "$ans" && { [[ $part == a ]] || has_line "$dir/a.ans" input; }; then
+if [[ -z $name ]] && ! has_examples "$ans" && { [[ $part == a ]] || solved "$dir/a.ans"; }; then
     { mise run -q load "$target" && mise run -q extract "$target"; } ||
         echo "Could not fetch examples; running example*.txt unchecked" >&2
 fi
 
-# Runs from the answer file: input name, settings, expected answer (last).
+# Runs from the answer file: input name, parameters, expected answer (last; none
+# when the last field is key=value, as on an unsolved input line).
 names=() sets=() wants=() keys=""
 if [[ -f $ans ]]; then
     while read -r -a f || ((${#f[@]})); do
         ((${#f[@]})) || continue
         [[ ${f[0]} == \#* ]] && continue
-        n=${#f[@]}
+        n=${#f[@]} m=${#f[@]}
         names+=("${f[0]}")
-        if ((n == 1)); then wants+=("?"); else wants+=("${f[n - 1]}"); fi
-        s="" && ((n > 2)) && s="${f[*]:1:n-2}"
+        if ((n == 1)) || [[ ${f[n - 1]} == *=* ]]; then wants+=("?"); else wants+=("${f[n - 1]}") m=$((n - 1)); fi
+        s="" && ((m > 1)) && s="${f[*]:1:m-1}"
         sets+=("$s")
         for kv in $s; do keys+=" ${kv%%=*}"; done
     done <"$ans"

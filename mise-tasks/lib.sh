@@ -35,15 +35,15 @@ newest() {
     if (($# > 0)); then stat -f '%m %N' "$@" | sort -k1,1nr -k2,2r | head -1 | cut -d' ' -f2-; fi
 }
 
-# Does answer file $1 have a line for input name $2?
-has_line() { [[ -f $1 ]] && grep -qE "^[[:space:]]*$2([[:space:]]|$)" "$1"; }
+# Is answer file $1 solved: an `input` line with an answer (a last field that is not key=value)?
+solved() { [[ -f $1 ]] && awk '$1 == "input" && NF > 1 && $NF !~ /=/ { f = 1 } END { exit !f }' "$1"; }
 
 # Does answer file $1 list examples (any line but `input`, including `# no examples`)?
 has_examples() { [[ -f $1 ]] && grep -qvE '^[[:space:]]*(input([[:space:]]|$)|$)' "$1"; }
 
 # Part when only the day is known: b once a is solved (never on the last day), else a.
 default_part() {
-    if ((10#$2 != $(last_day "$1"))) && has_line "$1/day$2/a.ans" input; then echo b; else echo a; fi
+    if ((10#$2 != $(last_day "$1"))) && solved "$1/day$2/a.ans"; then echo b; else echo a; fi
 }
 
 # Parse a target into y d p l (empty when not given), then fill year and day from the
@@ -110,7 +110,7 @@ resolve_next() {
     if [[ -z $d ]]; then
         s=$(newest $(solutions "$y"))
         if [[ $s =~ day([0-9][0-9])/a\. ]] && ((10#${BASH_REMATCH[1]} != last)) &&
-            has_line "$y/day${BASH_REMATCH[1]}/a.ans" input && [[ -z $(solutions "$y" "${BASH_REMATCH[1]}" b) ]]; then
+            solved "$y/day${BASH_REMATCH[1]}/a.ans" && [[ -z $(solutions "$y" "${BASH_REMATCH[1]}" b) ]]; then
             d=${BASH_REMATCH[1]}
         else
             for s in "$y"/day[0-9][0-9]/input.txt; do

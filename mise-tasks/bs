@@ -10,7 +10,7 @@ if [[ -z ${1:-} ]]; then
     resolve_next ""
     s=$(newest $(solutions "$year"))
     if [[ $s =~ day([0-9][0-9])/a\. ]] && ((10#${BASH_REMATCH[1]} != $(last_day "$year"))) &&
-        ! has_line "$year/day${BASH_REMATCH[1]}/a.ans" input; then
+        ! solved "$year/day${BASH_REMATCH[1]}/a.ans"; then
         mise run -q load "$year/$((10#${BASH_REMATCH[1]}))"
     fi
 fi

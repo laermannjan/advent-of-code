@@ -22,10 +22,10 @@ AOC_COOKIE = "..."
 
 A solution is a program: input on stdin, answer on stdout, anything else on stderr (Python: `dbg()` from `utils`). Parts a and b are separate files, `YEAR/dayDD/{a,b}.{py,go,rs,zig,lua}`.
 
-Examples that need a different setting than the real puzzle (grid size, steps) get it as an env var; read it with the real value as default:
+Some puzzles need a parameter besides the input that differs between examples and the real input (2024/11: 6 blinks in an example, 25 for real). Every run passes it as an env var, the real input too:
 
 ```python
-size = int(os.environ.get("size", 71))
+blinks = int(os.environ["blinks"])
 ```
 
 ## Day folder
@@ -35,19 +35,20 @@ size = int(os.environ.get("size", 71))
   puzzle.html   puzzle text (gitignored)
   input.txt     your input
   example.txt   examples; any *.txt is an input
-  a.ans         expected answers for a.*: input name, settings, answer
+  a.ans         expected answers for a.*: input name, parameters, answer
   b.ans
   a.py  b.py
 ```
 
 ```
-# b.ans
-example   factor=10   1030
-example   factor=100  8410
-input     <accepted answer>
+# a.ans
+input     blinks=25  <accepted answer>
+example   blinks=1   7
+example2  blinks=6   22
+example2  blinks=25  55312
 ```
 
-`aoc extract` fills the example lines (via `claude`), `aoc load` the `input` line once a part is solved. `?` as answer means run without comparing.
+`aoc extract` fills the example lines and the `input` line's parameters (via `claude`), `aoc load` adds the accepted answer once the part is solved. `?` as answer means run without comparing.
 
 ## Commands
 
@@ -63,6 +64,6 @@ input     <accepted answer>
 
 A target is `[YEAR/][DAY][PART][.LANG]` or a file path: `12a`, `2022/5`, `3.rs`, `2024/day12/a.py`. Missing pieces come from the current directory, then the newest solution. Every command prints what it picked.
 
-Settings for your own input go in front: `factor=100 aoc run 3b < custom.txt`.
+Parameters for your own input go in front: `blinks=25 aoc run 11a < custom.txt`.
 
 Design and rationale: [docs/design.md](docs/design.md).
