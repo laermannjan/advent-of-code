@@ -102,12 +102,12 @@ Replaced: `bs` (by `scaffold` then `run`, and by `run`'s chain after a correct a
 - `extract`: for each part shown in `puzzle.html` whose `.ans` has no example line and no `# no examples` (see Extraction).
 - A new day: `aoc scaffold` (the current part's file), then `aoc run`, which gets and extracts the examples it is missing. A part solved in the browser: `aoc get` records its answer, and the current part moves on. A `get` workflow (`get` plus `extract`) was dropped 2026-12-06: two of the three setup steps, neither a step nor the whole job.
 - `scaffold`: copies `template.<lang>`, or for part b the part a solution in the same language; for Rust adds the `[[bin]]` entry; the first solution of a language in a year creates the year's project (Toolchain versions). It writes code only, never data, and `get` writes data only, so the two work in either order.
-- `submit`: posts the answer, then by verdict: correct, the answer is added to the part's `input` line; too high, too low or wrong, a `# wrong` comment in the `.ans`; too recent, says how long to wait. It refuses an answer of more than one word, one already rejected or outside a recorded too high/too low bound, and says why. The target is required (an answer is never sent to a part picked by default); without an answer it runs the part's solution on its input and sends its last stdout line, which an offer would not take (more than one line). Mostly `run input`'s offer submits. ASCII-art answers are typed: `aoc submit 2021/13b EFJKZLBL`.
+- `submit`: posts the answer, then by verdict: correct, the answer is added to the part's `input` line; too high, too low or wrong, a `# wrong` comment in the `.ans`; too recent, says how long to wait. It refuses an answer of more than one word, one already rejected or outside a recorded too high/too low bound, and says why. The target is required and must name a day, itself or through the current directory (an answer is never sent to a part picked by default); without an answer it runs the part's solution on its input and sends its last stdout line, which an offer would not take (more than one line). Mostly `run input`'s offer submits. ASCII-art answers are typed: `aoc submit 2021/13b EFJKZLBL`.
 - `unlock`: prompts for the base64 git-crypt key (from the password manager, made with `git-crypt export-key - | base64`).
 
 No command overwrites user content (solutions, examples, `.ans` lines); `get` and `submit` only add an answer to an `input` line, `submit` a comment.
 
-Exit code: 2 for a command line `aoc` cannot use, 1 when a line ended in `!` or `✗`, else 0.
+Exit code: 2 when `aoc` stops with an `aoc:` message (a bad target, locked data, a failed unlock), 1 when a line ended in `!` or `✗`, else 0.
 
 ## Targets
 

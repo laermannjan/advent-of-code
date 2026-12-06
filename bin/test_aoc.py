@@ -102,6 +102,11 @@ def test_refusal(repo):
     assert aoc.refusal(part, "1100") == [("2024/11a", "v"), ("is solved", "w")]
 
 
+def test_submit_names_a_day(repo):
+    with pytest.raises(SystemExit):
+        aoc.submit_command(".")  # the root: the current part would be a default
+
+
 def test_lists_examples(tmp_path):
     ans = tmp_path / "a.ans"
     for text, want in (("input  5\n# wrong 7 too low\n", False), ("# no examples\n", True), ("example 3\n", True)):

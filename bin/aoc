@@ -456,7 +456,7 @@ class Action:
         if self.watch and not changes and icon == "·" and not value:
             value = "up to date"
         self.icon, self.value = icon, value
-        self.ui.bad |= icon in "!✗"
+        self.ui.bad |= icon in ("!", "✗")
         secs = time.monotonic() - self.t0
         con.print(row(icon, self.what, value, note, secs if self.timed or secs >= 1 else None), soft_wrap=True)
         for mark, path in changes:
@@ -469,7 +469,7 @@ class Action:
         if isinstance(exc, Problem):
             self.end("!", exc.value, exc.note, keep=True)
             return True
-        if isinstance(exc, KeyboardInterrupt):
+        if isinstance(exc, (KeyboardInterrupt, SystemExit)):  # Ctrl-C, or stop() on a signal
             self.end("!", "interrupted", keep=True)
         elif exc is not None:
             self.end("!", type(exc).__name__, [(str(exc)[:60], "w")], keep=True)
@@ -518,7 +518,7 @@ class UI:
         return Action(self, what, progress, watch, timed)
 
     def row(self, icon: str, what: str, value: str = "", note=()) -> None:
-        self.bad |= icon in "!✗"
+        self.bad |= icon in ("!", "✗")
         self.con.print(row(icon, what, value, note), soft_wrap=True)
 
     def ask(self, what: str) -> bool:
@@ -531,7 +531,7 @@ class UI:
 
     def tally(self, icon: str, where: str, got: str, want: str | None = None) -> None:
         self.counts[icon] += 1
-        if icon in "✗!":
+        if icon in ("✗", "!"):
             self.failed.append((where, got, want))
 
     def summary(self) -> int:
@@ -602,7 +602,6 @@ def execute(sol: Sol, stdin, env: dict[str, str], show) -> Result:
     stdout line is the answer, so it is held back."""
     p = sol.part
     cmd = ["mise", "-C", str(ROOT / str(p.year)), "run", "-q", f"exec:{sol.lang}", f"day{p.day:02}/{p.part}.{sol.lang}"]
-    proc = subprocess.Popen(cmd, stdin=stdin, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, start_new_session=True)
     last, rest, held, outs = {"out": "", "err": ""}, {"out": b"", "err": b""}, None, 0
 
     def emit(stream: str, raw: bytes) -> None:
@@ -621,9 +620,10 @@ def execute(sol: Sol, stdin, env: dict[str, str], show) -> Result:
             show(text)
 
     sel = selectors.DefaultSelector()
-    sel.register(proc.stdout, selectors.EVENT_READ, "out")
-    sel.register(proc.stderr, selectors.EVENT_READ, "err")
+    proc = subprocess.Popen(cmd, stdin=stdin, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, start_new_session=True)
     try:
+        sel.register(proc.stdout, selectors.EVENT_READ, "out")
+        sel.register(proc.stderr, selectors.EVENT_READ, "err")
         while sel.get_map():
             for key, _ in sel.select():
                 chunk = os.read(key.fd, 1 << 16)
@@ -946,7 +946,7 @@ def answer_of(ui: UI, sol: Sol) -> str | None:
         ui.row("!", "run input", "none", p.note)
         return None
     _, res = run_line(ui, sol, p.lines[0], p.keys, True, None)
-    return res.out if res and not res.code and res.out else None
+    return (res and not res.code and (res.out or res.err)) or None
 
 
 def chain(ui: UI, sol: Sol) -> None:
@@ -1115,10 +1115,16 @@ def submit_command(
     Without an answer, runs the part's solution on its input and sends its last line.
     Usually not needed: `aoc run input` offers to submit.
     """
+    if parse(target).day is None:  # never a part picked by default
+        fail(f"{target} names no day: aoc submit 12a [answer]")
     ui, sol = start(target)
-    answer = answer if answer is not None else answer_of(ui, sol)
     if answer is None:
-        return 1
+        if solved(sol.part):  # don't run a solution only to refuse its answer
+            ui.row("·", "submit", "not sent", refusal(sol.part, ""))
+            return 0
+        answer = answer_of(ui, sol)
+        if answer is None:
+            return 1
     submit(ui, sol.part, answer)
     return int(ui.bad)
 
@@ -1130,7 +1136,7 @@ def unlock_command() -> None:
     The key is `git-crypt export-key - | base64`, kept in the password manager.
     """
     try:
-        key = base64.b64decode(getpass.getpass("git-crypt key (base64): "), validate=True)
+        key = base64.b64decode("".join(getpass.getpass("git-crypt key (base64): ").split()), validate=True)
     except ValueError:
         fail("not a base64 key")
     if subprocess.run(["git-crypt", "unlock", "/dev/stdin"], cwd=ROOT, input=key).returncode:
