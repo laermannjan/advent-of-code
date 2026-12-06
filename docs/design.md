@@ -27,7 +27,7 @@ Unchanged: `YEAR/dayDD/` holds data and solutions; `YEAR/` holds each language's
 
 ```
 2023/day11/
-  puzzle.html    puzzle article(s) as served; gitignored         load
+  puzzle.html    puzzle article(s) as served                     load
   input.txt      personal input                                  load
   example.txt    example input, copied verbatim from the page    extract
   example2.txt   any name works (larger.txt, edge.txt)           extract
@@ -55,7 +55,7 @@ example  expansion_factor=100      8410
 - Answer `?`: run, don't compare (ASCII-art answers, examples a solution cannot solve).
 - The `input` line's parameters come from `extract`, its answer from the puzzle page (`load`); never typed.
 - A part is solved when its `input` line has an answer.
-- Existing `puzzle.md` files stay tracked; new puzzle files are gitignored.
+- `input.txt`, `example*.txt` and `puzzle.*` are git-crypt encrypted (`.gitattributes`). Every task but `unlock` refuses to run while the clone is locked: it would read ciphertext, and new files would be committed in plaintext.
 
 Rejected: year-first (`YEAR/py/`) and split (`data/` + `lang/YEAR/`) layouts, which only remove the Rust `[[bin]]` glue at the cost of moving every file. Per-example sidecars (`.a`, `.b`, `.env`), which multiply files and cannot vary parameters per part. Parameters in stdin or argv: stdin must stay the puzzle text, and argv needs a parser per language.
 
@@ -113,6 +113,7 @@ Tasks never overwrite user content (solutions, examples, `.ans` lines; `load` on
 | `bs [target]` | `load`, `extract`, `new`; without a target it first refreshes the newest day's answers, so a part a solved in the browser leads to part b |
 | `run [target] [input]` | see below |
 | `submit [target]` | run input; take stdout if it is one line, else ask; confirm y/N; post; `load` to record the accepted answer |
+| `unlock` | prompt for the base64 git-crypt key and unlock the clone (once per clone) |
 | `check [target]` | compare every solution against its `input` line (with its parameters); all years without target; lists parts without an answer; never fetches |
 
 Target resolution is a `lib.sh` function, not a task.

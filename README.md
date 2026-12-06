@@ -18,6 +18,8 @@ aoc check 2024/  # rerun a year against its accepted answers
 AOC_COOKIE = "..."
 ```
 
+Inputs, examples and puzzle text are encrypted with [git-crypt](https://github.com/AGWA/git-crypt), as AoC asks not to publish them. In a fresh clone, run `aoc unlock` once and paste the key from the password manager (export it with `git-crypt export-key - | base64`).
+
 ## Solutions
 
 A solution is a program: input on stdin, answer on stdout, anything else on stderr (Python: `dbg()` from `utils`). Parts a and b are separate files, `YEAR/dayDD/{a,b}.{py,go,rs,zig,lua}`.
@@ -32,7 +34,7 @@ blinks = int(os.environ["blinks"])
 
 ```
 2024/day12/
-  puzzle.html   puzzle text (gitignored)
+  puzzle.html   puzzle text
   input.txt     your input
   example.txt   examples; any *.txt is an input
   a.ans         expected answers for a.*: input name, parameters, answer

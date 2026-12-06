@@ -6,6 +6,10 @@ die() {
     exit 1
 }
 
+# Inputs, examples and puzzle text are git-crypt encrypted. Locked, tasks would read
+# ciphertext and new files would be committed in plaintext.
+git config --get filter.git-crypt.smudge >/dev/null || die "Puzzle data is encrypted: run 'aoc unlock' first"
+
 parse_day() {
     local raw_day="$1"
     if [[ "$raw_day" =~ ^[0-9]+$ ]] && ((10#$raw_day >= 1 && 10#$raw_day <= 25)); then

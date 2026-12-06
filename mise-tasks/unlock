@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+#MISE description="Decrypt the puzzle data in a fresh clone (once per clone)"
+#MISE raw=true # read the key from the terminal
+set -euo pipefail
+
+# The key is `git-crypt export-key - | base64`, kept in the password manager.
+read -rsp "git-crypt key (base64): " key && echo >&2
+git-crypt unlock <(base64 -d <<<"$key")

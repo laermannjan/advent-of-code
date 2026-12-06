@@ -1,0 +1,4 @@
+# Puzzle data is encrypted with git-crypt (AoC asks not to publish it). `aoc unlock` after cloning.
+input.txt filter=git-crypt diff=git-crypt
+example*.txt filter=git-crypt diff=git-crypt
+puzzle.* filter=git-crypt diff=git-crypt
