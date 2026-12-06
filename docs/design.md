@@ -1,6 +1,6 @@
 # Repo design
 
-Status: agreed 2026-10-07, extraction reworked 2026-10-08, merged into `main` 2026-12-02.
+Status: tooling agreed 2026-10-07, merged into `main` 2026-12-02. CLI redesign (commands, targets, run, output, wiring) agreed 2026-12-06 and described here; not implemented yet, `mise-tasks/` still holds the bash version until phase D below. Open points: see Open.
 
 ## Requirements
 
@@ -11,6 +11,8 @@ Status: agreed 2026-10-07, extraction reworked 2026-10-08, merged into `main` 20
 5. Print-debug freely; answer never polluted.
 6. Global helpers only for stable, correct primitives (input reading, iterators, gcd, dbg). Evolving helpers (Grid) stay per year: old code never constrains new code.
 7. Minimal glue, no env vars to configure (except the cookie), no flags.
+8. Do what I want, built from do what I say: workflows chain steps, and every step is a command of its own. Every guess is printed with its reason and every step a workflow takes is shown, so all of it can be learned from the command line.
+9. Output readable at a glance: one meaning per style, each line useful on its own, the same text whether it goes to a terminal or a pipe.
 
 ## Truths
 
@@ -18,6 +20,7 @@ Status: agreed 2026-10-07, extraction reworked 2026-10-08, merged into `main` 20
 - One input per (year, day, account), shared by both parts. Answers are short strings without whitespace.
 - Examples carry an expected answer per part, sometimes parameters the input does not encode (steps, a row, a threshold). The same example can need several values within one part (2023/11, 2023/21).
 - Part 2 text appears only after part 1 is solved. A solved part's page shows "Your puzzle answer was X".
+- A day unlocks at midnight US Eastern (UTC-5).
 - An accepted answer is ground truth forever.
 - Only universal interface across languages: the process.
 
@@ -27,13 +30,13 @@ Unchanged: `YEAR/dayDD/` holds data and solutions; `YEAR/` holds each language's
 
 ```
 2023/day11/
-  puzzle.html    puzzle article(s) as served                     load
-  input.txt      personal input                                  load
+  puzzle.html    puzzle article(s) as served                     fetch
+  input.txt      personal input                                  fetch
   example.txt    example input, copied verbatim from the page    extract
   example2.txt   any name works (larger.txt, edge.txt)           extract
-  a.ans          expected answers for a.*                        extract, load
-  b.ans          expected answers for b.*                        extract, load
-  a.py  b.py     solutions; only [ab].<ext> counts               new
+  a.ans          expected answers for a.*                        extract, fetch, submit
+  b.ans          expected answers for b.*                        extract, fetch, submit
+  a.py  b.py     solutions; only [ab].<ext> counts               scaffold
 ```
 
 Every `*.txt` is an input, named by its stem. `<part>.ans` holds one line per run: input name, the part's parameters as `key=value`, expected answer last (none yet on an unsolved `input` line). Columns are separated by any whitespace (align freely), `#` starts a comment, blank lines are ignored.
@@ -53,9 +56,10 @@ example  expansion_factor=100      8410
 - The same input may appear on several lines with different parameter values.
 - Every line of a part lists all of its parameters, the `input` line too (with the real values), so each line says fully what it runs.
 - Answer `?`: run, don't compare (ASCII-art answers, examples a solution cannot solve).
-- The `input` line's parameters come from `extract`, its answer from the puzzle page (`load`); never typed.
+- The `input` line's parameters come from `extract`, its answer from the puzzle page (`fetch`); never typed.
+- Rejected answers are kept as comments, `# wrong 1200 too high` (`submit`), so they are never sent twice.
 - A part is solved when its `input` line has an answer.
-- `input.txt`, `example*.txt` and `puzzle.*` are git-crypt encrypted (`.gitattributes`). Every task but `unlock` refuses to run while the clone is locked: it would read ciphertext, and new files would be committed in plaintext.
+- `input.txt`, `example*.txt` and `puzzle.*` are git-crypt encrypted (`.gitattributes`). Every command but `unlock` refuses to run while the clone is locked: it would read ciphertext, and new files would be committed in plaintext.
 
 Rejected: year-first (`YEAR/py/`) and split (`data/` + `lang/YEAR/`) layouts, which only remove the Rust `[[bin]]` glue at the cost of moving every file. Per-example sidecars (`.a`, `.b`, `.env`), which multiply files and cannot vary parameters per part. Parameters in stdin or argv: stdin must stay the puzzle text, and argv needs a parser per language.
 
@@ -75,7 +79,33 @@ A part's solution is a function: input → answer, with every rule of the part's
 - exit code != 0: failure.
 - Parts a and b are separate programs; b starts as a copy of a.
 - By hand: `blinks=6 python a.py < example2.txt`.
-- Legacy: old solutions print the answer as the last stderr line or the last stdout line among debug output. A check passes if the expected answer equals the trimmed stdout, the last stdout line, or the last stderr line; the output says which matched. Old solutions need no edit and no config.
+- Legacy: old solutions print the answer as the last stderr line or the last stdout line among debug output. A check passes if the expected answer equals the trimmed stdout, the last stdout line, or the last stderr line. Old solutions need no edit and no config.
+
+## Commands
+
+Two layers. Steps do what they are told: one thing to one target, never another step, and running one twice changes nothing the second time. Workflows decide what to do, then run steps and show each one as a line, so the steps are learned by watching.
+
+| Command | Kind | Does |
+|---|---|---|
+| `aoc` | workflow | status: the year's progress, what `get` and `run` would pick and why, the commands |
+| `aoc get [target]` | workflow | `fetch` and `extract` for the current part |
+| `aoc run [target] [input]` | workflow | run solutions and compare; on an unsolved input, offer to submit (see Run) |
+| `aoc fetch [target]` | step | a day's input, puzzle text and accepted answers |
+| `aoc extract [target]` | step | a part's examples and parameters from the puzzle text (asks Claude, see Extraction) |
+| `aoc scaffold [target]` | step | a solution file, and the year's language project if it is the first |
+| `aoc submit [target] <answer>` | step | send an answer, record AoC's verdict |
+| `aoc unlock` | step | decrypt the puzzle data in a fresh clone (once per clone) |
+
+Replaced: `bs` (by `get`, and by `run`'s chain after a correct answer), `load` (`fetch`), `new` (`scaffold`), `check` (`aoc run . input`). The language adapters stay hidden `exec:<lang>` mise tasks (Wiring).
+
+- `fetch`: `input.txt` if missing; `puzzle.html` until it shows every answer; the accepted answer from "Your puzzle answer was", added to the part's `input` line. Before the day unlocks it sends nothing and creates nothing (not even the day folder) and says when it unlocks.
+- `extract`: for each part shown in `puzzle.html` whose `.ans` has no example line and no `# no examples` (see Extraction).
+- `get`: before unlock, says when; part b before part a is solved, says so; creates nothing in both cases. Without a target it first refreshes the current day's answers, so a part solved in the browser moves on to the next part.
+- `scaffold`: copies `template.<lang>`, or for part b the part a solution in the same language; for Rust adds the `[[bin]]` entry; the first solution of a language in a year creates the year's project (Toolchain versions). It writes code only, never data, and `get` writes data only, so the two work in either order.
+- `submit`: posts the answer, then by verdict: correct, `fetch` records the accepted answer; too high, too low or wrong, a `# wrong` comment in the `.ans`; too recent, says how long to wait. It refuses an answer already rejected or outside a recorded too high/too low bound, and says why. ASCII-art answers are typed: `aoc submit 2021/13b EFJKZLBL`.
+- `unlock`: prompts for the base64 git-crypt key (from the password manager, made with `git-crypt export-key - | base64`).
+
+No command overwrites user content (solutions, examples, `.ans` lines); `fetch` only adds an answer to an `input` line, `submit` only adds a comment.
 
 ## Targets
 
@@ -87,51 +117,97 @@ One positional token, every piece optional: `[YEAR/][DAY][PART][.LANG]`, or a re
 3.rs             day 3, Rust
 2022/12a         explicit year
 2024/day12/a.rs  real path (nvim passes %)
+2024/            a year (run)
+.                everything below the current directory (run)
 ```
 
 A first word that is a bare name (letters, digits, `-`, `_`; not `a` or `b`) is not a target but an input name (`aoc run input`).
 
-Inference, first match wins; every task prints what it resolved:
+- `run`: a target selects every solution it matches: `12a` in each language it has, `12` both parts, `2024/` a year, `.` everything below the current directory. No target: the solution edited last below the current directory.
+- Every other command works on one part. No target: the current part, the latest part in the year with data or a solution, or the part after it once that one is solved (b, or the next day's a). Missing pieces of a given target are completed the same way.
+- Year, when not given: the current directory, then the current year in December, then the newest solution's year.
+- Lang, when not given: the part's existing solution (newest if several), part a's for part b, the year's newest solution's, `py`.
+- Newest = most recently modified `[ab].<ext>`; ties go to the highest path. No state file.
+- A default is printed with its reason (`edited last`, `7b solved`). A target you typed gets exactly what it names and needs no reason.
+- A default may pick the target and a command may offer the next step, but hidden state never changes what a command runs.
 
-- Year: explicit, then cwd inside a year (`MISE_ORIGINAL_CWD`), then (`bs` in December) current year, then newest solution's year.
-- Day: explicit, then cwd inside a day, then newest solution (`run`, `submit`) or next step (`bs`).
-- Part: explicit, then newest solution; with only a day known: b if part a is solved (and the day is not the last), else a.
-- Lang: `.lang`, then existing file (newest if several), then the year's newest solution language.
-- Newest = most recently modified `[ab].<ext>` (extensions of the `exec:*` tasks); ties go to the highest path. No state file.
-- `bs` next step: part b of the newest day if part a is solved, b is missing and the day is not the last; else the day after the newest day with an `input.txt`, never past `last_day(year)`.
+## Run
 
-## Tasks
+1. Input piped or redirected: one run on it, no compare, no fetch.
+2. Selection, per solution: no input name, every line of `<part>.ans` but `input` (the examples); `input`, the input line; any other name, that input's lines. No example lines: `example*.txt` unchecked, unless the file says `# no examples`.
+3. Missing data: with one solution, `run` takes the `get` step first (shown like any step); with several, it never fetches.
+4. Per line: unset every parameter named in the file, export the line's parameters, run, compare; `?` or no expected answer only shows the value.
+5. `aoc run input` on an unsolved part, from a terminal, exit code 0 and one stdout line: asks to submit. Enter submits (the `submit` step), any other key skips. After a correct answer: `get` and `scaffold` for the next part (part b, or the next day's a, which before unlock only says when).
+6. Solutions run one after another, never in parallel. However many a target selects, the output follows the same rules (Output): `aoc run . input` is 208 groups and the usual summary.
 
-Tasks never overwrite user content (solutions, examples, `.ans` lines; `load` only adds the answer to an `input` line); reruns are no-ops apart from refreshing `puzzle.html`.
+Parameters for own runs come from the shell: `blinks=25 aoc run 11a < custom.txt`.
 
-| Task | Job |
+## Output
+
+Agreed 2026-12-06 over ten terminal mocks:
+
+```
+2026/7a.py  edited last
+  ✓ run example              42                                       0.04s
+  ✗ run example2 blinks=6    21         want 22                       0.03s
+  ✗ run example3 blinks=6    no output  want 5                        0.02s
+      ┌ step 1
+      │ …
+      │ ZeroDivisionError: division by zero
+  ! run example3 blinks=25   exit 1                                   12.8s
+
+1 passed · 3 failed  12.9s
+failed:
+  - 2026/7a.py example2 blinks=6   21, want 22
+  - 2026/7a.py example3 blinks=6   no output, want 5
+  - 2026/7a.py example3 blinks=25  ZeroDivisionError: division by zero
+```
+
+```
+2026/7a.py  edited last
+  ? run input                1234                                     0.81s
+  ✓ submit 1234              correct
+      ~ 2026/day07/a.ans
+  · get 2026/7b
+      ~ 2026/day07/puzzle.html
+      + 2026/day07/example4.txt
+      + 2026/day07/b.ans
+  · scaffold 2026/7b
+      + 2026/day07/b.py
+```
+
+- Groups: everything a command does belongs to a part. A group starts with the part (`2026/7a.py`) and the reason of a default target; its actions are indented one level; groups are separated by a blank line. `get` and `scaffold` of the next part stay in the group of the part that led to them and name their target.
+- Action line: icon, verb and object (`run example2 blinks=6`, `submit 1234`, `get 2026/7b`), value, secondary information, time.
+- Icons: `✓` correct, `✗` wrong, `!` broke (crash, error), `?` answer not known, `·` a step without a verdict, `⠸` busy.
+- Placement: while an action is busy, its line is the last line and is updated in place; what it prints goes above it. What a finished action left behind goes below it.
+- Drawing: two zones. Everything above the live zone is only appended to and never redrawn, so nothing off screen ever needs redrawing. The live zone, at most about 12 lines, holds the busy action and its last 10 output lines and is redrawn in place. When the action ends, the live zone is cleared and the action's final line is appended, with its output if that is kept; then the live zone holds the next action.
+- No modes: the renderer gets the same events every time (group starts, action starts, output line, action ends, file changed) and applies the same rules, whether a target selects one solution or 208. It looks at two visible facts only: whether an input was named, and whether it writes to a terminal.
+- A run's own output: above its line, `┌` then `│`. While busy, its last 10 lines (cut to the terminal width), and the line counts them (`2000 lines so far`). On `✓` they disappear; otherwise all of it is printed, at most the last 1000 lines with a note of how many came before. Naming an input keeps the output on `✓` too.
+- Progress: when a command runs more than one thing, the busy line says which (`3 of 4`, `123 of 208`).
+- Files: below a step, `+` created, `~` changed, found by comparing the day folder before and after the step.
+- Submit: the question is the submit line itself (`? submit 1234  Enter to submit, any other key to skip`), then `✓ correct`, `✗ too high  wait 1 minute`, `· skipped` or `· not sent  1200 was too high`.
+- Summary after the groups: counts and total time, then `failed:` with one `- <part> <input>  <value>, want <expected>` line per wrong or crashed run (a crash shows the last line of its output).
+- Piped: the same text without colour and without the live zone, each line printed once in its final form. `NO_COLOR` drops colour too.
+- ASCII-art answers are ordinary `?` lines; checking the letters is up to the reader.
+
+Styles, loudest to quietest, one meaning each:
+
+| Style | Means |
 |---|---|
-| `load <day>` | `input.txt` if missing; `puzzle.html` unless it already shows every answer; the accepted answer from "Your puzzle answer was", added to the part's `input` line (or as a new `input` line) |
-| `extract <day>` | for each part shown in `puzzle.html` whose `.ans` has no example line and no `# no examples`: Claude returns the part's question, its parameters with their real values, and one run per stated answer (quote, block or inline example, parameter values, answer), so a series like 2024/11 ("after 1 blink", "after 6", "after 25") yields one line per step; the task drops parameters that do not vary, copies the blocks verbatim (tags stripped, entities unescaped) to free names, skips inputs already present by content, writes the `input` line with the parameters and appends the runs |
-| `new <solution>` | copy template (part b copies a); for Rust also add the `[[bin]]` entry; the first solution of a language in a year creates the year's project (see Toolchain versions) |
-| `exec:<lang> <file>` | run one file, stdin to stdout, in the year dir (hidden) |
-| `bs [target]` | `load`, `extract`, `new`; without a target it first refreshes the newest day's answers, so a part a solved in the browser leads to part b |
-| `run [target] [input]` | see below |
-| `submit [target]` | run input; take stdout if it is one line, else ask; confirm y/N; post; `load` to record the accepted answer |
-| `unlock` | prompt for the base64 git-crypt key and unlock the clone (once per clone) |
-| `check [target]` | compare every solution against its `input` line (with its parameters); all years without target; lists parts without an answer; never fetches |
+| bold | the part a group is about |
+| colour | the verdict, on the whole action line: green `✓`, red `✗` `!`, yellow `?` `⠸`; `·` lines stay uncoloured |
+| normal | steps without a verdict, files |
+| italic | a value in secondary information: the `22` in `want 22` |
+| faint italic | secondary information: `edited last`, `want`, `wait` |
+| faint | time |
+| grey, barred | the solution's own output |
 
-Target resolution is a `lib.sh` function, not a task.
-
-`run`:
-
-1. Solution missing: abort with a hint (`aoc bs 3b`).
-2. Input piped or redirected (`[[ -p /dev/stdin || -f /dev/stdin ]]`): run once on it; no compare, no fetch.
-3. Data missing: `load` for `input.txt`; `extract` when `<part>.ans` has no example line.
-4. Selection: the lines of `<part>.ans` for the given input name (default: every line except `input`). No example lines: run `example*.txt` unchecked, unless the file says `# no examples`.
-5. Per line: unset every parameter named in the file, export the line's parameters, `exec`, compare; `?` or no answer only prints.
-
-`submit` runs with the `input` line's parameters. Parameters for own runs come from the shell: `blinks=25 aoc run 11a < custom.txt`.
+Every piece of text comes from something generic: reasons from target resolution (one fixed phrase per rule), values and `want` from the process and the `.ans` file, AoC's verdict reduced to correct / too high / too low / wrong / wait, file lines from the folder comparison, and the unlock time.
 
 ## Wiring
 
-- `[shell_alias] aoc = "mise run"`. Tasks are bash files in `mise-tasks/` with `#USAGE` args; shared code (target resolution, `last_day`, `.ans` helpers) in `mise-tasks/lib.sh`. `extract` hands HTML and JSON to `mise-tasks/extract.py` (stdlib only). Helpers are not executable, so mise does not list them as tasks. All bash targets 3.2 (macOS `/bin/bash`).
-- Global `PYTHONPATH` stays in root `mise.toml`: pyright needs it when its root is a year dir.
+- `bin/aoc`: Python, standard library only, put on PATH inside the repo by mise (`[env] _.path`); it replaces `[shell_alias] aoc` and `mise-tasks/`. `argparse` gives `aoc --help` and `aoc <command> --help`. Workflows call steps as functions and print them; no nested processes. Global mise tasks cannot show up, since `aoc` is not `mise run`.
+- mise keeps: tool versions and year pins; the language adapters; `AOC_COOKIE` in `mise.local.toml` (gitignored); `PYTHONPATH` in root `mise.toml` (pyright needs it when its root is a year dir).
 - Language adapters in root `mise.toml`; a year overrides one by defining the same task in its own `mise.toml`. Parameters pass through as env, so adapters forward nothing:
 
 ```toml
@@ -150,49 +226,60 @@ hide = true
 run = 'cargo run -qr --bin "$(dirname {{usage.file}})-$(basename {{usage.file}} .rs)"'
 ```
 
-- Env: only `AOC_COOKIE`, in `mise.local.toml` (globally gitignored). `AOC_YEAR`, `AOC_LANG` removed.
-- `extract` prompt: the page goes first in `<puzzle>` tags, then the task, the definitions above, five contrasting cases and the steps (copy the question, list the parameters, quote each stated answer, check each run). The JSON schema orders the fields the way the model should reason: question, parameters, then per run quote before answer. Built from Anthropic's prompting guide: long document first, explain why instead of listing rules, quotes before answers, 3-5 diverse examples, positive definitions, a final check.
-- `extract` call: `claude -p --model opus --effort xhigh --tools "" --setting-sources "" --strict-mcp-config --system-prompt ...` in a neutral cwd. Without the system prompt, setting sources, MCP and cwd isolation, every call also got the user's CLAUDE.md, memory, hooks and MCP instructions.
-- Extraction history: Haiku (first full run) took part 2 drawings of an example (2021/15 tiled, 2023/12 unfolded, 2024/15 widened), display-wrapped lines (2021/08, 2021/20) and the account's own answer (2022/10b). Sonnet with a rule-list prompt drifted on names and answered a different question on 2024/20 in every run. With the current prompt on all 94 days (2026-10-08, every extracted line checked by running the repo's solutions): Sonnet $2.49, 4 errors (wrapped blocks in 2021/08, a stack drawing without moves as 2022/05b's input, 2024/18's grid size as a parameter); Opus $4.69, no errors, more single-line examples, and it drops every display-wrapped block (2021/08, 2021/20, 2025/02 keep hand-unwrapped examples). Both found the `steps` parameter of 2021/11a that the old data missed. Wrong lines surface as failing examples in `run`; fix them by hand. AoC HTML quirks handled in code: `<` and `>` unescaped inside code blocks (2023/19), a block closed as `</pre></code>` (2022/03).
-- curl sends a User-Agent with the repo URL (AoC automation rules); backfill loops are throttled.
-- nvim keybinds pass `%`.
+- Runs: `mise -C YEAR install` once per command, then `mise -C YEAR run -q exec:<lang> <file>` per run with `MISE_TASK_RUN_AUTO_INSTALL=false`. Measured 2026-12-06: 0.08 s per run instead of 0.23 s, the rest was mise's tool check; year pins still install when missing.
+- HTTP with `urllib`, the repo URL as User-Agent (AoC automation rules); loops over many days are throttled to one request per second.
+- Tests: one test file for target parsing, `.ans` parsing and unlock times.
+- nvim (`.nvim.lua`): Ctrl-Enter `aoc run %`, Ctrl-Shift-Enter `aoc run % input`; the submit question appears in the terminal pane.
 
-Verified in scratch dirs (mise 2026.10.3, fish): root task overridden by year `mise.toml`; `dir = "{{cwd}}"` runs in the `-C` dir with year pins applied; stdout captured clean, stderr to terminal; `MISE_ORIGINAL_CWD`; env parameters reach the solution through `mise run` and fish's `key=value cmd` prefix; `claude -p --json-schema` extraction (8 s, $0.03).
+Rejected: bash 5 via mise (no data structures, no tests, weak date handling; bash 3.2 was only chosen for macOS `/bin/bash`); Go or Rust (a build step, more code for HTTP and HTML); nushell (pre-1.0, breaks scripts between releases); `rich` or `typer` (dependencies to update, slower start); an `aoc:` mise task namespace (a shell alias cannot turn `aoc get` into `aoc:get`); `task.disable_paths` with a `default` task (works, but unneeded once `aoc` is not `mise run`); icons only on screen and words when piped (output must not change when piped); debug output in a separate area from the results; a report style for targets of a year or more, folding parts that pass (a mode you would have to know about); running solutions in parallel.
+
+Verified in scratch dirs (mise 2026.10.3, fish): root task overridden by year `mise.toml`; `dir = "{{cwd}}"` runs in the `-C` dir with year pins applied; env parameters reach the solution through `mise run` and fish's `key=value cmd` prefix; `claude -p --json-schema` extraction (8 s, $0.03).
+
+## Extraction
+
+- Prompt: the page goes first in `<puzzle>` tags, then the task, the definitions above, five contrasting cases and the steps (copy the question, list the parameters, quote each stated answer, check each run). The JSON schema orders the fields the way the model should reason: question, parameters, then per run quote before answer. Built from Anthropic's prompting guide: long document first, explain why instead of listing rules, quotes before answers, 3-5 diverse examples, positive definitions, a final check.
+- Result: Claude returns the part's question, its parameters with their real values, and one run per stated answer (quote, block or inline example, parameter values, answer), so a series like 2024/11 ("after 1 blink", "after 6", "after 25") yields one line per step. The code drops parameters that do not vary, copies the blocks verbatim (tags stripped, entities unescaped) to free names, skips inputs already present by content, writes the `input` line with the parameters and appends the runs.
+- Call: `claude -p --model opus --effort xhigh --tools "" --setting-sources "" --strict-mcp-config --system-prompt ...` in a neutral cwd. Without the system prompt, setting sources, MCP and cwd isolation, every call also got the user's CLAUDE.md, memory, hooks and MCP instructions.
+- History: Haiku (first full run) took part 2 drawings of an example (2021/15 tiled, 2023/12 unfolded, 2024/15 widened), display-wrapped lines (2021/08, 2021/20) and the account's own answer (2022/10b). Sonnet with a rule-list prompt drifted on names and answered a different question on 2024/20 in every run. With the current prompt on all 94 days (2026-10-08, every extracted line checked by running the repo's solutions): Sonnet $2.49, 4 errors (wrapped blocks in 2021/08, a stack drawing without moves as 2022/05b's input, 2024/18's grid size as a parameter); Opus $4.69, no errors, more single-line examples, and it drops every display-wrapped block (2021/08, 2021/20, 2025/02 keep hand-unwrapped examples). Both found the `steps` parameter of 2021/11a that the old data missed. Wrong lines surface as failing examples in `run`; fix them by hand.
+- AoC HTML quirks handled in code: `<` and `>` unescaped inside code blocks (2023/19), a block closed as `</pre></code>` (2022/03).
 
 ## Toolchain versions
 
-Old solutions must keep running. A language is pinned only where new versions break old code, in the file its own tooling reads; everything else runs on the newest toolchain, and `aoc check` catches breakage.
+Old solutions must keep running. A language is pinned only where new versions break old code, in the file its own tooling reads; everything else runs on the newest toolchain, and `aoc run . input` catches breakage.
 
 - Python: `YEAR/.python-version` (minor version) and `uv.lock`. uv installs the interpreter itself, whatever mise provides. Minor versions remove things.
 - Go: the `go` line in `go.mod`, run on the newest Go. Go promises compatibility, the `go` line keeps old behaviour (GODEBUG defaults), and `GOTOOLCHAIN=auto` fetches a newer Go if a module requires one.
 - Rust: edition and `Cargo.lock`, run on the newest stable (2026-12-02: 2021 and 2022 give the same results on 1.100.1 as on 1.98.1). If a year breaks, pin it in `YEAR/mise.toml` (`rust = "1.98"`), not in `rust-toolchain.toml`: mise sets `RUSTUP_TOOLCHAIN`, which overrides that file.
 - Zig: exact version in `YEAR/mise.toml` (2024: `0.17`); it breaks code with nearly every release and has no version file of its own. Lua: `5.4`, same file.
 - Root `mise.toml`: `latest` for every tool, the default for a new year. No `mise.lock` (removed 2026-12-02): it pinned only patch levels, froze `latest` at the day it was written, and printed a `lock rust@…` line on every run, because core:rust records no download URL and the entry never completes.
-- `new` writes the year's project when a language's first solution in it is created, with the language's own tools: Python `uv init --bare` and `uv python pin` with the current minor (`mise latest python`); Go `go mod init` (the `go` line is the current Go) with `lj/utils` replaced by `../utils`; Rust a `Cargo.toml` with edition 2024, `../utils/lib.rs` as its library and `itertools`. Zig and Lua have no template, so their pins are written by hand.
+- `scaffold` writes the year's project when a language's first solution in it is created, with the language's own tools: Python `uv init --bare` and `uv python pin` with the current minor (`mise latest python`); Go `go mod init` (the `go` line is the current Go) with `lj/utils` replaced by `../utils`; Rust a `Cargo.toml` with edition 2024, `../utils/lib.rs` as its library and `itertools`. Zig and Lua have no template, so their pins are written by hand.
 - Pins decay too: an old toolchain stops working on a newer OS (Zig 0.13 no longer links on current macOS). Then port the solution instead of keeping the toolchain alive, and move the pin (2024/01 went from 0.13 to 0.17 on 2026-12-02).
 - Cached builds in `target/` hide a broken toolchain or linker (2026-12-02: an unaccepted Xcode license broke every fresh Rust build while `aoc check` passed). `cargo clean` before a full check when it matters.
 
-## Migration
+## Phases
 
-- Restore `utils/misc.py` from `python/adventofcode/lib.py` at `28afd2f^` (7 files in 2021 import it; the old `utils/misc.py` was always empty).
-- Delete strays: `2024/day0{1..6}/main.py` (import deleted `utils.execute`), `2023/day04/main.go` (uses missing `utils.Day`), `2023/day18/main.go` (two `main` functions), `2021/day0{2..5}/0N.rs` (not in Cargo.toml), empty `2025/day22/`.
-- Turn the 16 `solution*.txt` into `.ans` lines and drop duplicate example inputs. Series become one line per step with parameters (2024/11: `example blinks=6 22`); an old solution that hardcodes the value fails those lines until it reads the parameter from env.
-- Mark ASCII-art parts `?` (2021/13b, 2022/10b).
-- Backfill `input` lines: `load` over every day with a solution, one request per second:
-  `bash -c 'for d in 20*/day*; do ls $d/[ab].* >/dev/null 2>&1 || continue; mise run -q load ${d%%/*}/$((10#${d##*day})); sleep 1; done'`
-- Templates: answer to stdout, `dbg` in Python (`utils/__init__.py`), Go compiles and carries `//go:build ignore`; same line added to 2023 Go files. Repair `2023/day17/b.go`, whose first line lost `pack` in 5237ccc.
+Redesign, each phase tested on real days and reviewed before the next; network and Claude replaced by fakes where possible:
+
+- A: `bin/aoc` with target resolution, `.ans` parsing, `run` and the output; `aoc run . input` must match the old `aoc check` (208 pass, 2 unchecked).
+- B: `fetch`, `extract` (moved from `mise-tasks/extract.py`, prompt unchanged), `scaffold`, `get`.
+- C: `submit` with rejected answers, `run`'s submit question and chain, the status page.
+- D: remove `mise-tasks/` and the alias; README, `.nvim.lua`, this document's status.
+
+The first redesign (2026-10-07 to 2026-12-02) replaced the `aoc` script with mise tasks, moved expected answers from `solution*.txt` into `.ans` files, backfilled accepted answers and extracted every day's examples; see this file's git history.
+
+## Open
+
+- The first line of an input as a short preview in run lines, with a maximum length; left out of the agreed output for now.
 
 ## TODO
 
 - Deferred, not part of this work: purge inputs and `puzzle.md` from public history (`git filter-repo`), then keep them private. Until then tracked files stay as they are.
 - Later, if missed: `watch` (`mise watch` + watchexec), `bench` (hyperfine).
 
-## Phases
+## Archive state
 
-A (done): `exec:*`, target resolution, `run`. B (done): migration of existing data, strays. C (done, tested offline with a fake AoC and a fake `claude`): `load`, `extract`, `new`, `bs`. D (done): `submit`, `check`, backfill and a full extract run. E (done): templates, nvim, README. Each phase is tested on real days and reviewed before the next.
+2026-12-02, after backfill and the Opus extraction, every solution has its accepted answer. `aoc check`: 198 of 200 pass, 2 unchecked (the ASCII-art answers), none fail. Examples (counted 2026-10-08): 299 pass, 3 unchecked, 11 parts without examples; the 6 that failed then pass now. Fixed on the way: 2024/04 (read stdin twice), 2025/03b (left at the part a value), parameters read from env instead of hardcoded (2021/11a, 2022/15a, 2023/11b, 2024/18a, 2025/08a), grid sizes derived from the input (2024/14a, 2024/18), answers printed in a way checks cannot read (2021/08b, 2021/09a, 2021/17b, 2023/17, 2024/11b), 2024/10a crashing on the `.` tiles of the puzzle's small examples. On 2026-12-02 the former known failures: 2021/18b (computed part a's answer), 2025/06b (dropped the last problem), 2021/03 Rust (assumed 12 bits), 2024/01 Zig (ported from 0.13, which no longer links on current macOS, to 0.17), 2022/10b (`todo!()` after drawing the letters).
 
-## Archive state (2026-12-02)
-
-After backfill and the Opus extraction, every solution has its accepted answer. `aoc check`: 198 of 200 pass, 2 unchecked (the ASCII-art answers), none fail. Examples (counted 2026-10-08): 299 pass, 3 unchecked, 11 parts without examples; the 6 that failed then pass now. Fixed on the way: 2024/04 (read stdin twice), 2025/03b (left at the part a value), parameters read from env instead of hardcoded (2021/11a, 2022/15a, 2023/11b, 2024/18a, 2025/08a), grid sizes derived from the input (2024/14a, 2024/18), answers printed in a way checks cannot read (2021/08b, 2021/09a, 2021/17b, 2023/17, 2024/11b), 2024/10a crashing on the `.` tiles of the puzzle's small examples. On 2026-12-02 the former known failures: 2021/18b (computed part a's answer), 2025/06b (dropped the last problem), 2021/03 Rust (assumed 12 bits), 2024/01 Zig (ported from 0.13, which no longer links on current macOS, to 0.17), 2022/10b (`todo!()` after drawing the letters).
+2026-12-06, with this December's days: `aoc check` 208 pass, 2 unchecked, none fail.
 
 Unchecked (`?`): ASCII-art answers (2021/13b, 2022/10b; the letters are kept as a comment), and examples that solutions written for the real input cannot solve (2024/17b, 2024/23b, 2025/12a; the stated answer is kept as a comment).
