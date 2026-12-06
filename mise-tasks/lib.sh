@@ -10,6 +10,11 @@ die() {
 # ciphertext and new files would be committed in plaintext.
 git config --get filter.git-crypt.smudge >/dev/null || die "Puzzle data is encrypted: run 'aoc unlock' first"
 
+# The `aoc` call that started this task has installed the repo's tools, so nested
+# `mise run` calls skip that check (0.15s each). A year's own pins: install_year_tools.
+export MISE_TASK_RUN_AUTO_INSTALL=false
+install_year_tools() { mise -C "$year" install -q; }
+
 parse_day() {
     local raw_day="$1"
     if [[ "$raw_day" =~ ^[0-9]+$ ]] && ((10#$raw_day >= 1 && 10#$raw_day <= 25)); then

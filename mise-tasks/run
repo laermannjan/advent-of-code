@@ -14,6 +14,7 @@ fi
 resolve_solution "$target"
 dir=$year/day$day
 solve=(mise -C "$year" run -q "exec:$lang" "day$day/$part.$lang")
+install_year_tools
 
 # Piped or redirected input: run once on it, no compare.
 if [[ -p /dev/stdin || -f /dev/stdin ]]; then

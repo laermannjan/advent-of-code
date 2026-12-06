@@ -11,6 +11,7 @@ dir=$year/day$day ans=$dir/$part.ans target=$year/$((10#$day))
 echo "→ $file"
 solved "$ans" && die "Already solved: $(grep -E '^[[:space:]]*input' "$ans" | tr -s ' ')"
 [[ -f $dir/input.txt ]] || mise run -q load "$target"
+install_year_tools
 
 # Parameters from the input line; unset the examples' others so shell values can't leak in.
 keys=$(awk '!/^[[:space:]]*#/ { for (i = 2; i <= NF; i++) if ($i ~ /=/) { split($i, kv, "="); print kv[1] } }' "$ans" 2>/dev/null || true)

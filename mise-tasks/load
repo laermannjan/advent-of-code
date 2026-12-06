@@ -14,7 +14,10 @@ echo "→ $dir"
 mkdir -p "$dir"
 
 if [[ ! -f $dir/input.txt ]]; then
-    fetch "$url/input" -o "$dir/.input.txt" || die "Could not fetch $url/input (not unlocked yet, or AOC_COOKIE expired)"
+    fetch "$url/input" -o "$dir/.input.txt" || {
+        rmdir "$dir" 2>/dev/null # leaves it if it holds anything
+        die "Could not fetch $url/input (not unlocked yet, or AOC_COOKIE expired)"
+    }
     mv "$dir/.input.txt" "$dir/input.txt"
     echo "+ input.txt"
 fi
