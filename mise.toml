@@ -10,12 +10,10 @@ lua = "5.4"
 
 [env]
 PYTHONPATH = "{{config_root}}" # solutions import `utils` from the repo root
-
-[shell_alias]
-aoc = "mise run"
+_.path = "{{config_root}}/bin" # aoc
 
 # Language adapters: run one solution file (relative to the year dir) with stdin
-# to stdout. `run` calls them via `mise -C YEAR`, so year pins apply. A year
+# to stdout. `aoc run` calls them via `mise -C YEAR`, so year pins apply. A year
 # overrides one by defining the same task in its own mise.toml.
 [tasks."exec:py"]
 usage = 'arg "<file>"'

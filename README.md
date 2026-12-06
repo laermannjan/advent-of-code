@@ -3,15 +3,15 @@
 ## Quick start
 
 ```bash
-aoc bs           # set up the next step: input, puzzle, examples, solution file
-aoc run          # check the newest solution against its examples
-aoc run input    # run it on your input
-aoc submit       # submit; the accepted answer is recorded
-aoc bs           # part b: copies a, adds the new examples
-aoc check 2024/  # rerun a year against its accepted answers
+aoc              # where you are: progress, and what get and run would pick
+aoc get          # input, puzzle and examples of the current part
+aoc scaffold     # its solution file (part b copies a)
+aoc run          # run the solution edited last against its examples
+aoc run input    # run it on your input; Enter submits, then the next part is set up
+aoc run . input  # rerun everything below here against the accepted answers
 ```
 
-`aoc` is a mise shell alias for `mise run`. Put your session cookie in `mise.local.toml` (gitignored):
+`aoc` is `bin/aoc`, put on PATH inside the repo by mise; uv installs its dependencies on first use. Tab completion (commands, targets, input names): `aoc --install-completion`. Put your session cookie in `mise.local.toml` (gitignored):
 
 ```toml
 [env]
@@ -50,21 +50,26 @@ example2  blinks=6   22
 example2  blinks=25  55312
 ```
 
-`aoc extract` fills the example lines and the `input` line's parameters (via `claude`), `aoc load` adds the accepted answer once the part is solved. `?` as answer means run without comparing.
+`aoc extract` fills the example lines and the `input` line's parameters (via `claude`); `aoc submit` and `aoc fetch` add the accepted answer once the part is solved, and `submit` keeps rejected answers as `# wrong 1200 too high`. `?` as answer means run without comparing.
 
 ## Commands
 
+Workflows decide what to do and show every step they take as a line; each step is a command of its own.
+
 | Command | Does |
 |---|---|
-| `aoc bs [target]` | `load`, `extract`, `new` for the next step |
-| `aoc load [target]` | fetch input, puzzle and accepted answers |
-| `aoc extract [target]` | write example inputs and answers from the puzzle |
-| `aoc new [target]` | create a solution from `template.*` (part b copies a); the first in a year and language also sets up the year's project |
-| `aoc run [target] [input]` | run against all examples, one input (`input`, `example2`), or stdin |
-| `aoc submit [target]` | run on the input, confirm, submit |
-| `aoc check [target]` | compare solutions with accepted answers; never fetches |
+| `aoc` | progress of the year, what `get` and `run` would pick and why |
+| `aoc get [target]` | `fetch` and `extract`; without a target, a part solved in the browser moves on to the next |
+| `aoc run [target] [input]` | run every solution the target matches against its examples, one input (`input`, `example2`) or stdin; an unsolved input offers to submit, a correct answer gets and scaffolds the next part |
+| `aoc fetch [target]` | input, puzzle text and accepted answers of a day |
+| `aoc extract [target]` | example inputs, parameters and answers from the puzzle text |
+| `aoc scaffold [target]` | a solution from `template.*` (part b copies a); the first in a year and language also sets up the year's project |
+| `aoc submit [target] <answer>` | send an answer, record the verdict |
+| `aoc unlock` | decrypt the puzzle data in a fresh clone |
 
-A target is `[YEAR/][DAY][PART][.LANG]` or a file path: `12a`, `2022/5`, `3.rs`, `2024/day12/a.py`. Missing pieces come from the current directory, then the newest solution. Every command prints what it picked.
+A target is `[YEAR/][DAY][PART][.LANG]`, a year, `.` or a path: `12a`, `2022/5`, `3.rs`, `2024/`, `2024/day12/a.py`. `run` takes every solution a target matches, without one the solution edited last; the other commands take one part, without a target the current one. A default is printed with its reason (`edited last`, `5a solved`).
+
+Every line is an action: `✓` correct, `✗` wrong, `!` broke, `?` no answer to compare, `·` a step. A solution's own output shows above its line while it runs, and stays when the run is not `✓`.
 
 Parameters for your own input go in front: `blinks=25 aoc run 11a < custom.txt`.
 
