@@ -1,0 +1,165 @@
+# /// script
+# requires-python = ">=3.12"
+# dependencies = ["typer", "pytest"]
+# ///
+"""Tests for bin/aoc's logic. Run: uv run --script bin/test_aoc.py"""
+
+import importlib.machinery
+import importlib.util
+import io
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+import pytest
+import typer
+from rich.console import Console
+
+HERE = Path(__file__).parent
+sys.path.insert(0, str(HERE))  # aoc imports extract
+loader = importlib.machinery.SourceFileLoader("aoc", str(HERE / "aoc"))
+aoc = importlib.util.module_from_spec(importlib.util.spec_from_loader("aoc", loader))
+loader.exec_module(aoc)
+
+
+@pytest.fixture
+def repo(tmp_path, monkeypatch):
+    monkeypatch.setattr(aoc, "ROOT", tmp_path)
+    monkeypatch.chdir(tmp_path)
+    return tmp_path
+
+
+def put(root: Path, path: str, text: str = "") -> Path:
+    f = root / path
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(text)
+    return f
+
+
+def test_tokens(repo):
+    assert aoc.parse("2022/12a") == aoc.Spec(2022, 12, "a", None)
+    assert aoc.parse("2022/3.rs") == aoc.Spec(2022, 3, None, "rs")
+    assert aoc.parse("2024/") == aoc.Spec(2024, None, None, None)
+    for bad in ("12x", "2024/26", "2024/25b", "123", "3.cobol"):
+        with pytest.raises(typer.Exit):
+            aoc.parse(bad)
+
+
+def test_paths_and_cwd(repo, monkeypatch):
+    put(repo, "2024/day12/a.rs")
+    assert aoc.parse("2024/day12/a.rs") == aoc.Spec(2024, 12, "a", "rs")
+    assert aoc.parse(".") == aoc.Spec()  # the root: every year
+    monkeypatch.chdir(repo / "2024/day12")
+    assert aoc.parse(".") == aoc.Spec(2024, 12)
+    assert aoc.parse(None) == aoc.Spec(2024, 12)
+    assert aoc.parse("b") == aoc.Spec(2024, 12, "b", None)
+    assert aoc.parse("2022/3") == aoc.Spec(2022, 3)
+
+
+def test_select(repo, monkeypatch):
+    for f in ("2024/day01/a.py", "2024/day01/b.py", "2024/day01/a.rs", "2025/day03/a.py"):
+        put(repo, f)
+    names = lambda sols: [str(s) for s in sols]
+    assert names(aoc.select(aoc.parse("2024/1a"), True)) == ["2024/1a.py", "2024/1a.rs"]
+    assert names(aoc.select(aoc.parse("."), True)) == ["2024/1a.py", "2024/1a.rs", "2024/1b.py", "2025/3a.py"]
+    monkeypatch.chdir(repo / "2024")
+    assert names(aoc.select(aoc.parse(None), False)) in (["2024/1a.py"], ["2024/1a.rs"], ["2024/1b.py"])
+
+
+def test_ans(repo):
+    part = aoc.Part(2024, 11, "a")
+    put(repo, "2024/day11/a.ans", "# a comment\ninput  blinks=25\n\nexample blinks=1 7\nexample2 ?\n# wrong 12 too high\n")
+    lines, comments = aoc.read_ans(part)
+    assert [(l.name, l.params, l.want) for l in lines] == [
+        ("input", {"blinks": "25"}, None),
+        ("example", {"blinks": "1"}, "7"),
+        ("example2", {}, "?"),
+    ]
+    assert lines[1].label == "example blinks=1"
+    assert comments == ["# a comment", "# wrong 12 too high"]
+    assert not aoc.solved(part)
+    aoc.record(part, "183435")
+    assert aoc.solved(part) and "input  blinks=25  183435" in part.ans.read_text()
+    aoc.record(part, "999")  # never overwrites an accepted answer
+    assert "999" not in part.ans.read_text()
+
+
+def test_ruled_out():
+    c = ["# wrong 1200 too high", "# wrong 800 too low", "# wrong abc"]
+    assert aoc.ruled_out("1300", c) == [("1200", "v"), ("was too high", "w")]
+    assert aoc.ruled_out("1200", c) == [("1200", "v"), ("was too high", "w")]
+    assert aoc.ruled_out("700", c) == [("800", "v"), ("was too low", "w")]
+    assert aoc.ruled_out("abc", c) == [("abc", "v"), ("was wrong", "w")]
+    assert aoc.ruled_out("1000", c) is None
+
+
+REPLIES = {
+    "That's the right answer! You are one gold star closer to restoring snow operations.": ("correct", None),
+    "That's not the right answer; your answer is too high. If you're stuck, make sure you're using "
+    "the full input data. Please wait one minute before trying again. [Return to Day 7]": ("too high", "1 minute"),
+    "That's not the right answer. Because you have guessed incorrectly 4 times on this puzzle, "
+    "please wait 5 minutes before trying again.": ("wrong", "5 minutes"),
+    "You gave an answer too recently; you have to wait after submitting an answer before trying "
+    "again. You have 34s left to wait. [Return to Day 7]": ("too soon", "34s"),
+    "You gave an answer too recently. You have 1m 4s left to wait.": ("too soon", "1m 4s"),
+    "You don't seem to be solving the right level. Did you already complete it?": ("wrong level", None),
+}
+
+
+def test_replies():
+    for text, want in REPLIES.items():
+        assert aoc.parse_reply(f"<main>\n<article><p>{text}</p></article>\n</main>") == want
+
+
+def test_calendar():
+    assert aoc.unlocks(2026, 7) == datetime(2026, 12, 7, 5, tzinfo=timezone.utc)
+    assert (aoc.last_day(2024), aoc.last_day(2025)) == (25, 12)
+    assert aoc.Part(2025, 11, "a").next() == aoc.Part(2025, 11, "b")
+    assert aoc.Part(2025, 11, "b").next() == aoc.Part(2025, 12, "a")
+    assert aoc.Part(2025, 12, "a").next() is None
+
+
+def test_current(repo):
+    assert aoc.current(2026) == (aoc.Part(2026, 1, "a"), "nothing in 2026 yet")
+    put(repo, "2026/day05/input.txt")
+    assert aoc.current(2026) == (aoc.Part(2026, 5, "a"), "latest day")
+    put(repo, "2026/day05/a.ans", "input 1\n")
+    assert aoc.current(2026) == (aoc.Part(2026, 5, "b"), "5a solved")
+    put(repo, "2026/day05/b.ans", "input 2\n")
+    assert aoc.current(2026) == (aoc.Part(2026, 6, "a"), "5b solved")
+    put(repo, "2026/day12/a.ans", "input 3\n")
+    assert aoc.current(2026) == (aoc.Part(2026, 12, "a"), "2026 complete")
+
+
+def test_judge():
+    R, p = aoc.Result, aoc.Part(2024, 1, "a")
+    assert aoc.judge("42", R(0, "42", 1, ""), p) == ("✓", "42", [])
+    assert aoc.judge("42", R(0, "", 0, "42"), p)[0] == "✓"  # legacy: the last stderr line
+    assert aoc.judge("42", R(0, "41", 1, ""), p) == ("✗", "41", [("want", "w"), ("42", "v")])
+    assert aoc.judge("42", R(0, "", 0, ""), p)[1] == "no output"
+    assert aoc.judge("42", R(1, "", 0, "boom"), p)[:2] == ("!", "exit 1")
+    assert aoc.judge(None, R(0, "7", 1, ""), p)[:2] == ("?", "7")
+
+
+def test_piped_output_is_plain():
+    out = io.StringIO()
+    ui = aoc.UI(Console(file=out, highlight=False, width=40))
+    assert not ui.live
+    ui.group("2026/7a.py", "edited last")
+    with ui.action("run example2 blinks=6", timed=True) as a:
+        a.line("step 1")
+        a.end("✗", "21", [("want", "w"), ("22", "v")], keep=True)
+    ui.tally("✗", "2026/7a.py example2 blinks=6", "21", "22")
+    assert ui.summary() == 1
+    text = out.getvalue()
+    assert "\x1b" not in text
+    lines = text.splitlines()
+    assert lines[0] == "2026/7a.py  edited last"
+    assert lines[1] == "      ┌ step 1"
+    assert lines[2].startswith("  ✗ run example2 blinks=6    21") and "want 22" in lines[2]  # not wrapped at 40
+    assert lines[4].startswith("1 failed")
+    assert lines[5:] == ["failed:", "  - 2026/7a.py example2 blinks=6  21, want 22"]
+
+
+if __name__ == "__main__":
+    sys.exit(pytest.main([__file__, "-q", "-p", "no:cacheprovider"]))

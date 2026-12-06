@@ -1,0 +1,1080 @@
+#!/usr/bin/env -S uv run --script --quiet
+# /// script
+# requires-python = ">=3.12"
+# dependencies = ["typer"]
+# ///
+"""aoc: get puzzles, run solutions, submit answers. Design and rationale: docs/design.md."""
+
+import base64
+import contextlib
+import getpass
+import html
+import os
+import re
+import selectors
+import shutil
+import signal
+import stat
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import tomllib
+import urllib.error
+import urllib.parse
+import urllib.request
+from collections import Counter, deque
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Annotated, Optional
+
+import typer
+from rich.console import Console, Group
+from rich.live import Live
+from rich.text import Text
+
+import extract as extraction
+
+ROOT = Path(__file__).resolve().parent.parent
+# Solution languages: one per exec:<lang> task in mise.toml.
+LANGS = [t.removeprefix("exec:") for t in tomllib.loads((ROOT / "mise.toml").read_text())["tasks"] if t.startswith("exec:")]
+UA = "github.com/laermannjan/advent-of-code"  # AoC asks automated tools to identify themselves
+
+
+# --- Puzzles and solutions ---------------------------------------------------------
+
+
+def last_day(year: int) -> int:
+    return 25 if year < 2025 else 12
+
+
+def parts_of(year: int, day: int) -> str:
+    return "a" if day == last_day(year) else "ab"
+
+
+def unlocks(year: int, day: int) -> datetime:
+    return datetime(year, 12, day, 5, tzinfo=timezone.utc)  # midnight US Eastern
+
+
+@dataclass(frozen=True, order=True)
+class Part:
+    year: int
+    day: int
+    part: str
+
+    def __str__(self) -> str:
+        return f"{self.year}/{self.day}{self.part}"
+
+    @property
+    def dir(self) -> Path:
+        return ROOT / str(self.year) / f"day{self.day:02}"
+
+    @property
+    def ans(self) -> Path:
+        return self.dir / f"{self.part}.ans"
+
+    def next(self) -> "Part | None":
+        if self.part == "a" and "b" in parts_of(self.year, self.day):
+            return Part(self.year, self.day, "b")
+        if self.day < last_day(self.year):
+            return Part(self.year, self.day + 1, "a")
+        return None
+
+
+@dataclass(frozen=True, order=True)
+class Sol:
+    part: Part
+    lang: str
+
+    def __str__(self) -> str:
+        return f"{self.part}.{self.lang}"
+
+    @property
+    def file(self) -> Path:
+        return self.part.dir / f"{self.part.part}.{self.lang}"
+
+
+def all_solutions() -> list[Sol]:
+    return sorted(
+        Sol(Part(int(f.parent.parent.name), int(f.parent.name[3:]), f.stem), f.suffix[1:])
+        for f in ROOT.glob("20[0-9][0-9]/day[0-9][0-9]/[ab].*")
+        if f.suffix[1:] in LANGS
+    )
+
+
+def newest(sols: list[Sol]) -> Sol | None:
+    """Most recently modified; ties go to the highest path."""
+    return max(sols, key=lambda s: (s.file.stat().st_mtime, str(s.file)), default=None)
+
+
+# --- .ans files ----------------------------------------------------------------------
+
+
+@dataclass
+class Line:
+    name: str
+    params: dict[str, str]
+    want: str | None  # None: no expected answer yet, as on an unsolved input line
+
+    @property
+    def label(self) -> str:
+        return " ".join([self.name, *(f"{k}={v}" for k, v in self.params.items())])
+
+
+def read_ans(part: Part) -> tuple[list[Line], list[str]]:
+    """A part's runs (input name, parameters, expected answer last) and its comments."""
+    lines, comments = [], []
+    for raw in part.ans.read_text().splitlines() if part.ans.exists() else []:
+        words = raw.split()
+        if not words:
+            continue
+        if words[0].startswith("#"):
+            comments.append(raw.strip())
+            continue
+        name, *rest = words
+        want = rest.pop() if rest and "=" not in rest[-1] else None
+        lines.append(Line(name, dict(w.partition("=")[::2] for w in rest), want))
+    return lines, comments
+
+
+def solved(part: Part) -> bool:
+    return any(l.name == "input" and l.want is not None for l in read_ans(part)[0])
+
+
+def append_line(path: Path, line: str) -> None:
+    text = path.read_text() if path.exists() else ""
+    path.write_text(text + ("\n" if text and not text.endswith("\n") else "") + line + "\n")
+
+
+def record(part: Part, answer: str) -> None:
+    """Add an accepted answer to the part's input line, or add the line."""
+    rows = part.ans.read_text().splitlines() if part.ans.exists() else []
+    for i, row in enumerate(rows):
+        words = row.split()
+        if words[:1] == ["input"]:
+            if len(words) > 1 and "=" not in words[-1]:
+                return
+            rows[i] = row.rstrip() + "  " + answer
+            break
+    else:
+        rows.append(f"input  {answer}")
+    part.ans.write_text("\n".join(rows) + "\n")
+
+
+WRONG = re.compile(r"#\s*wrong\s+(\S+)(?:\s+too\s+(high|low))?")
+
+
+def ruled_out(answer: str, comments: list[str]) -> list | None:
+    """Why AoC's earlier verdicts rule an answer out, as a note; None if they don't."""
+    for c in comments:
+        if not (m := WRONG.match(c)):
+            continue
+        old, how = m.groups()
+        numbers = all(re.fullmatch(r"-?\d+", x) for x in (old, answer))
+        if (
+            answer == old
+            or (numbers and how == "high" and int(answer) > int(old))
+            or (numbers and how == "low" and int(answer) < int(old))
+        ):
+            return [(old, "v"), (f"was too {how}" if how else "was wrong", "w")]
+    return None
+
+
+# --- Targets -------------------------------------------------------------------------
+
+
+@dataclass
+class Spec:
+    """What a target names; None where it names nothing."""
+
+    year: int | None = None
+    day: int | None = None
+    part: str | None = None
+    lang: str | None = None
+
+
+TOKEN = re.compile(r"(?:(\d{4})/)?(\d{1,2})?([ab])?(?:\.(\w+))?")
+REPO_PATH = re.compile(r"(\d{4})(?:/day(\d\d)(?:/([ab])\.(\w+))?)?/?")
+INPUT_NAME = re.compile(r"[a-z][a-z0-9_-]*")
+
+
+def fail(message: str) -> None:
+    Console(stderr=True, highlight=False).print(Text(f"aoc: {message}", style="red"))
+    raise typer.Exit(2)
+
+
+def where(path: Path) -> Spec | None:
+    """The year, day or solution a path in the repo is; None for any other path."""
+    try:
+        rel = path.resolve().relative_to(ROOT).as_posix()
+    except ValueError:
+        return None
+    if rel == ".":
+        return Spec()
+    m = REPO_PATH.fullmatch(rel)
+    return m and Spec(int(m[1]), int(m[2]) if m[2] else None, m[3], m[4])
+
+
+def default_year() -> int:
+    now = datetime.now()
+    if now.month == 12:
+        return now.year
+    s = newest(all_solutions())
+    return s.part.year if s else now.year
+
+
+def parse(target: str | None) -> Spec:
+    """A path keeps what it names, so `.` at the root is every year. A token or no target
+    gets year and day from the current directory, then the default year."""
+    here = where(Path.cwd()) or Spec()
+    if target is not None and Path(target).exists():
+        spec = where(Path(target))
+        if spec is None:
+            fail(f"{target} is not a year, day or solution of this repo")
+    else:
+        if target is None:
+            spec = Spec(here.year, here.day)
+        elif (m := TOKEN.fullmatch(target)) and any(m.groups()):
+            y, d, p, l = m.groups()
+            spec = Spec(int(y) if y else here.year, int(d) if d else None if y else here.day, p, l)
+        else:
+            fail(f"bad target {target!r}: expected 12a, 2022/12a, 12a.rs, 2024/, . or a path")
+        spec.year = spec.year or default_year()
+    if spec.day is not None:
+        y = spec.year or default_year()
+        if not 1 <= spec.day <= last_day(y):
+            fail(f"{y} has days 1 to {last_day(y)}")
+        if spec.part == "b" and spec.day == last_day(y):
+            fail(f"{y}/{spec.day} has only one part")
+    if spec.lang and spec.lang not in LANGS:
+        fail(f"no language {spec.lang!r}; there are {', '.join(LANGS)}")
+    return spec
+
+
+def select(spec: Spec, given: bool) -> list[Sol]:
+    """`run`'s solutions: every one the target matches; without one, the newest below here."""
+    sols = all_solutions()
+    if not given:
+        here = Path.cwd().resolve()
+        if here.is_relative_to(ROOT):
+            sols = [s for s in sols if s.file.is_relative_to(here)]
+        s = newest(sols)
+        return [s] if s else []
+    pairs = lambda s: ((spec.year, s.part.year), (spec.day, s.part.day), (spec.part, s.part.part), (spec.lang, s.lang))
+    return [s for s in sols if all(want is None or want == got for want, got in pairs(s))]
+
+
+def current(year: int) -> tuple[Part, str]:
+    """The part being worked on: the first unsolved part of the latest day with data or
+    a solution; once that day is solved, the next day's a."""
+    days = [
+        int(d.name[3:])
+        for d in (ROOT / str(year)).glob("day[0-9][0-9]")
+        if any(d.glob("*.txt")) or any(d.glob("[ab].*")) or (d / "puzzle.html").exists()
+    ]
+    if not days:
+        return Part(year, 1, "a"), f"nothing in {year} yet"
+    day = max(days)
+    for p in parts_of(year, day):
+        if not solved(Part(year, day, p)):
+            return Part(year, day, p), f"{day}a solved" if p == "b" else "latest day"
+    last = Part(year, day, parts_of(year, day)[-1])
+    nxt = last.next()
+    return (nxt, f"{day}{last.part} solved") if nxt else (last, f"{year} complete")
+
+
+def pick_lang(part: Part) -> str:
+    """The part's solution, part a's for part b, the year's newest, the newest, py."""
+    sols = all_solutions()
+    a = Part(part.year, part.day, "a")
+    for group in (
+        [s for s in sols if s.part == part],
+        [s for s in sols if s.part == a],
+        [s for s in sols if s.part.year == part.year],
+        sols,
+    ):
+        if group:
+            return newest(group).lang
+    return "py"
+
+
+def resolve(target: str | None) -> tuple[Sol, str | None]:
+    """One part, for every command but `run`; with the reason for a default."""
+    spec = parse(target)
+    year = spec.year or default_year()
+    reason = None
+    if spec.day is None:
+        part, reason = current(year)
+        if spec.part:
+            part = Part(part.year, part.day, spec.part)
+    else:
+        later = solved(Part(year, spec.day, "a")) and "b" in parts_of(year, spec.day)
+        part = Part(year, spec.day, spec.part or ("b" if later else "a"))
+        if not spec.part and later:
+            reason = f"{spec.day}a solved"
+    return Sol(part, spec.lang or pick_lang(part)), reason
+
+
+# --- Output --------------------------------------------------------------------------
+
+STYLE = {"✓": "green", "✗": "red", "!": "red", "?": "yellow", "·": ""}
+SPINNER = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
+OUT = "color(245)"  # the solution's own output
+WHAT, VALUE, NOTE = 24, 16, 28  # column widths
+
+
+def duration(s: float) -> str:
+    if s < 10:
+        return f"{s:.2f}s"
+    if s < 60:
+        return f"{s:.1f}s"
+    return f"{int(s // 60)}m{int(s % 60):02}s"
+
+
+def styled(note) -> Text:
+    """A note: words ("w") faint italic, values ("v") italic."""
+    t = Text()
+    for i, (s, kind) in enumerate(note or ()):
+        t.append(" " if i else "")
+        t.append(s, style="italic" if kind == "v" else "dim italic")
+    return t
+
+
+def row(icon: str, what: str, value: str = "", note=(), secs: float | None = None, style: str | None = None) -> Text:
+    """An action line: icon, verb and object, value, note, time."""
+    t = Text("  ")
+    t.append(f"{icon} {what:<{WHAT}} {value:<{VALUE}}", style=STYLE.get(icon, style or ""))
+    t.append(" ")
+    n = styled(note)
+    t.append_text(n)
+    if secs is not None:
+        t.append(" " * max(1, NOTE - len(n.plain)) + f"{duration(secs):>6}", style="dim")
+    t.rstrip()
+    return t
+
+
+def output_line(text: str, first: bool) -> Text:
+    t = Text("      " + ("┌ " if first else "│ "), style=OUT)
+    t.append_text(Text.from_ansi(text.rsplit("\r", 1)[-1], style=OUT))
+    return t
+
+
+class Problem(Exception):
+    """Ends an action with `!`, its value and note."""
+
+    def __init__(self, value: str, note=()):
+        super().__init__(value)
+        self.value, self.note = value, list(note)
+
+
+def snapshot(dirs) -> dict[Path, tuple[int, int]]:
+    files = {}
+    for d in dirs:
+        for f in d.iterdir() if d.is_dir() else ():
+            if f.is_file() and f.name != ".DS_Store":
+                s = f.stat()
+                files[f] = (s.st_mtime_ns, s.st_size)
+    return files
+
+
+class Action:
+    """One action line. While busy it is the last line, redrawn in place under the last 10
+    lines of output; once done it is printed with its output (if kept) above it and the
+    files it created or changed below it."""
+
+    def __init__(self, ui: "UI", what: str, progress=None, watch=(), timed=False):
+        self.ui, self.what, self.progress, self.watch, self.timed = ui, what, progress, list(watch), timed
+        self.lines: deque[str] = deque(maxlen=1000)
+        self.total = 0
+        self.lock = threading.Lock()
+        self.icon = self.value = None
+
+    def __enter__(self) -> "Action":
+        self.before = snapshot(self.watch)
+        self.t0 = time.monotonic()
+        self.live = None
+        if self.ui.live:
+            self.live = Live(console=self.ui.con, transient=True, refresh_per_second=10, get_renderable=self.render)
+            self.live.start()
+        return self
+
+    def line(self, text: str) -> None:
+        with self.lock:
+            self.lines.append(text)
+            self.total += 1
+
+    def render(self) -> Group:
+        with self.lock:
+            tail, total = list(self.lines)[-10:], self.total
+        secs = time.monotonic() - self.t0
+        note = []
+        if self.progress:
+            note += [(str(self.progress[0]), "v"), ("of", "w"), (str(self.progress[1]), "v")]
+        if total > 10:
+            note += [("·", "w")] * bool(note) + [(str(total), "v"), ("lines so far", "w")]
+        rows = [output_line(l, i == 0) for i, l in enumerate(tail)]
+        rows.append(row(SPINNER[int(secs * 10) % len(SPINNER)], self.what, "", note, secs, style="yellow"))
+        for r in rows:
+            r.no_wrap, r.overflow = True, "ellipsis"
+        return Group(*rows)
+
+    def end(self, icon: str, value: str = "", note=(), keep: bool = False) -> None:
+        if self.icon:
+            return
+        if self.live:
+            self.live.stop()
+        con = self.ui.con
+        if keep and self.lines:
+            earlier = self.total - len(self.lines)
+            if earlier:
+                con.print(output_line(f"… {earlier} earlier lines", True), soft_wrap=True)
+            for i, l in enumerate(self.lines):
+                con.print(output_line(l, i == 0 and not earlier), soft_wrap=True)
+        changes = [
+            ("+" if f not in self.before else "~", f.relative_to(ROOT).as_posix())
+            for f, sig in sorted(snapshot(self.watch).items())
+            if self.before.get(f) != sig
+        ]
+        if self.watch and not changes and icon == "·" and not value:
+            value = "up to date"
+        self.icon, self.value = icon, value
+        secs = time.monotonic() - self.t0
+        con.print(row(icon, self.what, value, note, secs if self.timed or secs >= 1 else None), soft_wrap=True)
+        for mark, path in changes:
+            t = Text("      ")
+            t.append(mark, style="green" if mark == "+" else "yellow")
+            t.append(f" {path}")
+            con.print(t, soft_wrap=True)
+
+    def __exit__(self, kind, exc, tb) -> bool:
+        if isinstance(exc, Problem):
+            self.end("!", exc.value, exc.note, keep=True)
+            return True
+        if isinstance(exc, KeyboardInterrupt):
+            self.end("!", "interrupted", keep=True)
+        elif exc is not None:
+            self.end("!", type(exc).__name__, [(str(exc)[:60], "w")], keep=True)
+        else:
+            self.end("·")
+        return False
+
+
+class UI:
+    """The only thing that prints. On a terminal it redraws the busy action in place;
+    piped, it prints the same lines once, without colour."""
+
+    def __init__(self, console: Console | None = None):
+        self.con = console or Console(highlight=False)
+        self.live = self.con.is_terminal
+        self.groups = 0
+        self.counts: Counter[str] = Counter()
+        self.failed: list[tuple[str, str, str | None]] = []
+        self.t0 = time.monotonic()
+
+    def group(self, title: str, reason: str | None = None) -> None:
+        if self.groups:
+            self.con.print()
+        self.groups += 1
+        t = Text(title, style="bold")
+        if reason:
+            t.append(f"  {reason}", style="dim italic")
+        self.con.print(t, soft_wrap=True)
+
+    def action(self, what: str, progress=None, watch=(), timed=False) -> Action:
+        return Action(self, what, progress, watch, timed)
+
+    def row(self, icon: str, what: str, value: str = "", note=()) -> None:
+        self.con.print(row(icon, what, value, note), soft_wrap=True)
+
+    def ask(self, what: str) -> bool:
+        """The question is the action line itself; Enter says yes."""
+        self.con.print(row("?", what, "", [("Enter", "v"), ("to submit, any other key to skip", "w")]), end="")
+        key = typer.getchar()
+        self.con.file.write("\r\x1b[2K")
+        self.con.file.flush()
+        return key in ("\r", "\n")
+
+    def tally(self, icon: str, where: str, got: str, want: str | None = None) -> None:
+        self.counts[icon] += 1
+        if icon in "✗!":
+            self.failed.append((where, got, want))
+
+    def summary(self) -> int:
+        """Counts, total time and every failure; the exit code."""
+        if not self.counts:
+            return 0
+        t = Text()
+        counts = [(self.counts["✓"], "passed", "green"), (len(self.failed), "failed", "red"), (self.counts["?"], "unknown", "yellow")]
+        for i, (n, word, style) in enumerate(c for c in counts if c[0]):
+            t.append(" · " if i else "")
+            t.append(f"{n} {word}", style=style)
+        t.append(f"  {duration(time.monotonic() - self.t0)}", style="dim")
+        self.con.print()
+        self.con.print(t)
+        if self.failed:
+            self.con.print(Text("failed:", style="red"))
+            width = max(len(w) for w, _, _ in self.failed)
+            for where_, got, want in self.failed:
+                t = Text("  - ")
+                t.append(f"{where_:<{width}}  {got}", style="red")
+                if want:
+                    t.append(", ")
+                    t.append_text(styled([("want", "w"), (want, "v")]))
+                self.con.print(t, soft_wrap=True)
+        return 1 if self.failed else 0
+
+
+# --- Running solutions ---------------------------------------------------------------
+
+
+def child_env() -> dict[str, str]:
+    """Our environment without uv's environment for this script, which would make every
+    Python solution's `uv run` warn about the wrong virtualenv."""
+    env = dict(os.environ)
+    venv = env.pop("VIRTUAL_ENV", None)
+    for k in ("UV", "UV_RUN_RECURSION_DEPTH"):
+        env.pop(k, None)
+    if venv:
+        env["PATH"] = os.pathsep.join(p for p in env["PATH"].split(os.pathsep) if not p.startswith(venv))
+    env["MISE_TASK_RUN_AUTO_INSTALL"] = "false"  # install() checks once per year instead
+    return env
+
+
+ENV = child_env()
+installed: set[int] = set()
+
+
+def install(year: int) -> None:
+    """The year's tools, once per command; each `mise run` would check again (0.15 s)."""
+    if year not in installed:
+        r = subprocess.run(["mise", "-C", str(ROOT / str(year)), "install", "-q"], env=ENV, capture_output=True, text=True)
+        if r.returncode:
+            raise Problem("mise install failed", [(r.stderr.strip().splitlines()[-1:] or [""])[0], "w"])
+        installed.add(year)
+
+
+@dataclass
+class Result:
+    code: int
+    out: str  # last non-blank stdout line, trimmed
+    outs: int  # non-blank stdout lines
+    err: str  # last non-blank stderr line, trimmed
+
+
+def execute(sol: Sol, stdin, env: dict[str, str], show) -> Result:
+    """Run a solution, passing each line of its output to `show` as it arrives; the last
+    stdout line is the answer, so it is held back."""
+    p = sol.part
+    cmd = ["mise", "-C", str(ROOT / str(p.year)), "run", "-q", f"exec:{sol.lang}", f"day{p.day:02}/{p.part}.{sol.lang}"]
+    proc = subprocess.Popen(cmd, stdin=stdin, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, start_new_session=True)
+    last, rest, held, outs = {"out": "", "err": ""}, {"out": b"", "err": b""}, None, 0
+
+    def emit(stream: str, raw: bytes) -> None:
+        nonlocal held, outs
+        text = raw.decode(errors="replace")
+        if text.strip():
+            last[stream] = text.strip()
+            outs += stream == "out"
+        if stream == "out" and text.strip():
+            if held is not None:
+                show(held)
+            held = text
+        else:
+            show(text)
+
+    sel = selectors.DefaultSelector()
+    sel.register(proc.stdout, selectors.EVENT_READ, "out")
+    sel.register(proc.stderr, selectors.EVENT_READ, "err")
+    try:
+        while sel.get_map():
+            for key, _ in sel.select():
+                chunk = os.read(key.fd, 1 << 16)
+                if not chunk:
+                    sel.unregister(key.fileobj)
+                    if rest[key.data]:
+                        emit(key.data, rest[key.data])
+                    continue
+                *lines, rest[key.data] = (rest[key.data] + chunk).split(b"\n")
+                for line in lines:
+                    emit(key.data, line)
+                if len(rest[key.data]) > 1 << 20:  # a line that never ends
+                    emit(key.data, rest[key.data])
+                    rest[key.data] = b""
+        code = proc.wait()
+    except BaseException:
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(proc.pid, signal.SIGKILL)  # mise, cargo and the solution
+        proc.wait()
+        raise
+    finally:
+        sel.close()
+        proc.stdout.close()
+        proc.stderr.close()
+    return Result(code, last["out"], outs, last["err"])
+
+
+def judge(want: str | None, res: Result, part: Part) -> tuple[str, str, list]:
+    """Icon, value and note of a run. Legacy solutions answer on the last stdout or stderr
+    line, so either counts."""
+    got = res.out or res.err
+    shown = got if len(got) <= 40 else got[:39] + "…"
+    if res.code:
+        return "!", f"exit {res.code}", []
+    if want is None:
+        return "?", shown or "no output", []
+    if want == "?":
+        return "?", shown or "no output", [("marked", "w"), ("?", "v"), (f"in {part.ans.name}", "w")]
+    if want in (res.out, res.err):
+        return "✓", want, []
+    return "✗", shown or "no output", [("want", "w"), (want, "v")]
+
+
+@dataclass
+class Plan:
+    lines: list[Line]
+    keys: set[str]  # every parameter the .ans names, unset for runs that don't set it
+    note: list = field(default_factory=list)  # why there is nothing to run
+    missing: bool = False  # data that `get` or `fetch` would bring
+
+
+def plan(sol: Sol, name: str | None) -> Plan:
+    p = sol.part
+    lines, comments = read_ans(p)
+    keys = {k for l in lines for k in l.params}
+    if name:
+        chosen = [l for l in lines if l.name == name] or [Line(name, {}, None)]
+        return Plan(chosen, keys, missing=name == "input" and not (p.dir / "input.txt").exists())
+    examples = [l for l in lines if l.name != "input"]
+    if examples:
+        return Plan(examples, keys)
+    if any(c.startswith("# no examples") for c in comments):
+        return Plan([], keys, [("no examples in", "w"), (p.ans.name, "v")])
+    files = sorted(p.dir.glob("example*.txt"))
+    shown = p.part == "a" or solved(Part(p.year, p.day, "a"))
+    return Plan([Line(f.stem, {}, None) for f in files], keys, [("no examples yet", "w")], missing=shown)
+
+
+def stdin_piped() -> bool:
+    mode = os.fstat(0).st_mode
+    return stat.S_ISFIFO(mode) or stat.S_ISREG(mode)
+
+
+def run_line(ui: UI, sol: Sol, line: Line, keys: set[str], keep: bool, progress) -> tuple[str, Result | None]:
+    path = sol.part.dir / f"{line.name}.txt"
+    res = None
+    with ui.action(f"run {line.label}", progress, timed=True) as a:
+        if not path.exists():
+            raise Problem("missing", [(path.relative_to(ROOT).as_posix(), "v")])
+        install(sol.part.year)
+        env = {k: v for k, v in ENV.items() if k not in keys} | line.params
+        with path.open("rb") as f:
+            res = execute(sol, f, env, a.line)
+        icon, value, note = judge(line.want, res, sol.part)
+        a.end(icon, value, note, keep=keep or icon != "✓")
+    where_ = f"{sol} {line.label}"
+    if a.icon == "!" and res:
+        ui.tally("!", where_, res.err or res.out or a.value)
+    else:
+        ui.tally(a.icon, where_, a.value, line.want if a.icon == "✗" else None)
+    return a.icon, res
+
+
+def run(target: str | None, name: str | None) -> int:
+    if target and name is None and INPUT_NAME.fullmatch(target) and target not in ("a", "b"):
+        target, name = None, target
+    sols = select(parse(target), target is not None)
+    if not sols:
+        fail(f"no solution matches {target}" if target else "no solution below here")
+    ui = UI()
+    reason = None if target else "edited last"
+
+    if stdin_piped():
+        if len(sols) > 1:
+            fail(f"{target} matches {len(sols)} solutions; piped input goes to one")
+        sol = sols[0]
+        ui.group(str(sol), reason)
+        with ui.action("run stdin", timed=True) as a:
+            install(sol.part.year)
+            res = execute(sol, None, ENV, a.line)
+            a.end(*judge(None, res, sol.part), keep=True)
+        return 0 if a.icon == "?" else 1
+
+    plans = {sol: plan(sol, name) for sol in sols}
+    total, done = sum(len(p.lines) for p in plans.values()), 0
+    keep = name is not None and len(sols) == 1  # a named input's output stays, even on ✓
+    for sol, p in plans.items():
+        ui.group(str(sol), reason)
+        if len(sols) == 1 and p.missing:
+            fetch(ui, sol.part.year, sol.part.day) if name == "input" else get(ui, sol.part)
+            p = plan(sol, name)
+            total = len(p.lines)
+        if not p.lines:
+            ui.row("·", f"run {name or 'examples'}", "none", p.note)
+        for line in p.lines:
+            done += 1
+            icon, res = run_line(ui, sol, line, p.keys, keep, (done, total) if total > 1 else None)
+            unsolved = name == "input" and line.want is None and icon == "?"
+            if unsolved and res and res.outs == 1 and ui.live and sys.stdin.isatty():
+                if offer(ui, sol.part, res.out) == "correct":
+                    chain(ui, sol)
+    return ui.summary()
+
+
+# --- Talking to AoC ------------------------------------------------------------------
+
+
+def http(path: str, form: dict | None = None) -> bytes:
+    cookie = os.environ.get("AOC_COOKIE")
+    if not cookie:
+        raise Problem("no cookie", [("set AOC_COOKIE in mise.local.toml", "w")])
+    data = urllib.parse.urlencode(form).encode() if form else None
+    req = urllib.request.Request(f"https://adventofcode.com{path}", data, {"User-Agent": UA, "Cookie": f"session={cookie}"})
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            return r.read()
+    except urllib.error.HTTPError as e:
+        raise Problem(f"HTTP {e.code}", [("AOC_COOKIE expired?" if e.code in (400, 500) else str(e.reason), "w")])
+    except urllib.error.URLError as e:
+        raise Problem("offline", [(str(e.reason), "w")])
+
+
+ANSWER = re.compile(r"Your puzzle answer was <code>([^<]*)</code>")
+
+
+def answers(day: Path) -> list[str]:
+    page = day / "puzzle.html"
+    return ANSWER.findall(page.read_text()) if page.exists() else []
+
+
+def unlock_note(year: int, day: int) -> list:
+    at = unlocks(year, day).astimezone()
+    left = at - datetime.now().astimezone()
+    mins = int(left.total_seconds() // 60) + 1
+    if mins >= 24 * 60:
+        span = f"{mins // 1440}d{mins % 1440 // 60}h"
+    else:
+        span = f"{mins // 60}h{mins % 60:02}m" if mins >= 60 else f"{mins}m"
+    when = at.strftime("%H:%M") if left < timedelta(hours=24) else at.strftime("%b %-d %H:%M")
+    return [("unlocks at", "w"), (when, "v"), ("in", "w"), (span, "v")]
+
+
+def parse_reply(page: str) -> tuple[str, str | None]:
+    """AoC's verdict on an answer (correct, too high, too low, wrong, too soon, wrong
+    level, unknown) and how long to wait, or for unknown its text."""
+    m = re.search(r"<article>(.*?)</article>", page, re.S)
+    text = " ".join(html.unescape(re.sub(r"<[^>]+>", "", m.group(1) if m else page)).split())
+    w = re.search(r"wait (one minute|\d+ minutes?)|have ((?:\d+m )?\d+s) left", text)
+    wait = (w.group(1) or w.group(2)).replace("one minute", "1 minute") if w else None
+    if "That's the right answer" in text:
+        return "correct", None
+    if "answer too recently" in text:
+        return "too soon", wait
+    if "right level" in text:
+        return "wrong level", None
+    if "not the right answer" in text:
+        how = re.search(r"too (high|low)", text)
+        return (f"too {how.group(1)}" if how else "wrong"), wait
+    return "unknown", text[:80]
+
+
+# --- Steps ---------------------------------------------------------------------------
+
+
+def fetch(ui: UI, year: int, day: int) -> bool:
+    """A day's input, puzzle text (until it shows every answer) and accepted answers."""
+    d = ROOT / str(year) / f"day{day:02}"
+    with ui.action(f"fetch {year}/{day}", watch=[d]) as a:
+        if datetime.now(timezone.utc) < unlocks(year, day):
+            a.end("·", "not yet", unlock_note(year, day))
+            return False
+        url = f"/{year}/day/{day}"
+        d.mkdir(parents=True, exist_ok=True)
+        try:
+            if not (d / "input.txt").exists():
+                (d / "input.txt").write_bytes(http(f"{url}/input"))
+            if len(answers(d)) < len(parts_of(year, day)):
+                page = http(url).decode()
+                m = re.search(r"<main>.*</main>", page, re.S)
+                (d / "puzzle.html").write_text((m.group(0) if m else page) + "\n")
+        finally:
+            with contextlib.suppress(OSError):
+                d.rmdir()  # only when the step left it empty
+        for p, answer in zip("ab", answers(d)):
+            record(Part(year, day, p), answer)
+    return a.icon == "·"
+
+
+def extract(ui: UI, part: Part) -> None:
+    """The day's examples and parameters, for each part shown whose .ans has none."""
+    with ui.action(f"extract {part.year}/{part.day}", watch=[part.dir]) as a:
+        page = part.dir / "puzzle.html"
+        shown = page.read_text().count('<article class="day-desc">') if page.exists() else 0
+        if "ab".index(part.part) >= shown:
+            why = [(f"{part.year}/{part.day}a", "v"), ("not solved", "w")] if shown else [("no puzzle.html", "w")]
+            a.end("·", "not yet", why)
+        else:
+            cost = extraction.extract(part.dir, parts_of(part.year, part.day))
+            a.end("·", note=[(f"${cost:.2f}", "v")] if cost else [])
+
+
+def get(ui: UI, part: Part, refresh: bool = False) -> bool:
+    """fetch and extract. With refresh, a part solved in the browser moves on to the next."""
+    if not fetch(ui, part.year, part.day):
+        return False
+    if refresh:
+        new, _ = current(part.year)
+        if new.day != part.day and not fetch(ui, new.year, new.day):
+            return False
+        part = new
+    extract(ui, part)
+    return True
+
+
+def sh(*cmd: str, cwd: Path) -> str:
+    r = subprocess.run(cmd, cwd=cwd, env=ENV, capture_output=True, text=True)
+    if r.returncode:
+        raise Problem(f"{cmd[0]} failed", [((r.stderr.strip().splitlines() or [""])[-1], "w")])
+    return r.stdout
+
+
+def scaffold(ui: UI, sol: Sol) -> None:
+    """A solution from the template, or part a's for part b. A language's first solution
+    in a year creates the year's project (docs/design.md, Toolchain versions)."""
+    p, lang = sol.part, sol.lang
+    year = ROOT / str(p.year)
+    with ui.action(f"scaffold {sol}", watch=[p.dir, year]):
+        if sol.file.exists():
+            return
+        a_file = p.dir / f"a.{lang}"
+        src = a_file if p.part == "b" and a_file.exists() else ROOT / f"template.{lang}"
+        if not src.exists():
+            raise Problem("no template", [(f"template.{lang}", "v")])
+        year.mkdir(exist_ok=True)
+        minor = lambda tool: ".".join(sh("mise", "latest", tool, cwd=ROOT).strip().split(".")[:2])
+        if lang == "py" and not (year / "pyproject.toml").exists():
+            sh("uv", "init", "-q", "--bare", cwd=year)
+            sh("uv", "python", "pin", "-q", minor("python"), cwd=year)
+        if lang == "go" and not (year / "go.mod").exists():
+            sh("go", "mod", "init", str(p.year), cwd=year)
+            sh("go", "mod", "edit", "-require=lj/utils@v0.0.0", "-replace=lj/utils=../utils", cwd=year)
+        if lang == "rs":
+            cargo = year / "Cargo.toml"
+            if not cargo.exists():
+                cargo.write_text(
+                    f'[package]\nname = "aoc-{p.year}"\nversion = "0.1.0"\nedition = "2024"\n\n'
+                    '[lib]\nname = "utils"\npath = "../utils/lib.rs"\n'
+                )
+                sh("cargo", "add", "-q", "itertools", cwd=year)
+            # Cargo only builds binaries it knows; rust-analyzer needs the entry from the start.
+            name = f"day{p.day:02}-{p.part}"
+            if f'name = "{name}"' not in cargo.read_text():
+                append_line(cargo, f'\n[[bin]]\nname = "{name}"\npath = "day{p.day:02}/{p.part}.rs"')
+        p.dir.mkdir(exist_ok=True)
+        shutil.copyfile(src, sol.file)
+
+
+def submit(ui: UI, part: Part, answer: str) -> str | None:
+    """Send an answer; record an accepted one, or a rejected one as a comment."""
+    verdict = None
+    with ui.action(f"submit {answer}", watch=[part.dir]) as a:
+        why = [(str(part), "v"), ("is solved", "w")] if solved(part) else ruled_out(answer, read_ans(part)[1])
+        if why:
+            a.end("·", "not sent", why)
+            return None
+        form = {"level": "1" if part.part == "a" else "2", "answer": answer}
+        verdict, detail = parse_reply(http(f"/{part.year}/day/{part.day}/answer", form).decode())
+        wait = [("wait", "w"), (detail, "v")] if detail and verdict != "unknown" else []
+        if verdict == "correct":
+            record(part, answer)
+            a.end("✓", "correct")
+        elif verdict in ("too high", "too low", "wrong"):
+            append_line(part.ans, f"# wrong {answer}" + (f" {verdict}" if verdict != "wrong" else ""))
+            a.end("✗", verdict, wait)
+        elif verdict == "unknown":
+            a.end("!", "unknown reply", [(detail, "w")])
+        else:
+            a.end("·", verdict, wait)
+    return verdict
+
+
+def offer(ui: UI, part: Part, answer: str) -> str | None:
+    """`run input`'s offer to submit an unsolved part's answer."""
+    what = f"submit {answer}"
+    if why := ruled_out(answer, read_ans(part)[1]):
+        ui.row("·", what, "not sent", why)
+        return None
+    if not ui.ask(what):
+        ui.row("·", what, "skipped")
+        return None
+    return submit(ui, part, answer)
+
+
+def chain(ui: UI, sol: Sol) -> None:
+    """After a correct answer: get and scaffold the next part."""
+    nxt = sol.part.next()
+    if nxt and get(ui, nxt):
+        scaffold(ui, Sol(nxt, sol.lang))
+
+
+def status() -> None:
+    ui = UI()
+    year = default_year()
+    days = range(1, last_day(year) + 1)
+    total = sum(len(parts_of(year, d)) for d in days)
+    stars = sum(solved(Part(year, d, p)) for d in days for p in parts_of(year, d))
+    t = Text(str(year), style="bold")
+    t.append(f"  {stars} of {total} parts solved", style="dim italic")
+    ui.con.print(t)
+    nxt, why = resolve(None)
+    last = select(parse(None), False)
+    for cmd, what, reason in (
+        ("aoc get", str(nxt), why),
+        ("aoc run", str(last[0]) if last else "nothing yet", "edited last" if last else None),
+        ("aoc --help", "every command", None),
+    ):
+        t = Text(f"  {cmd:<11} {what:<14}")
+        if reason:
+            t.append(f"  {reason}", style="dim italic")
+        ui.con.print(t)
+
+
+# --- Command line --------------------------------------------------------------------
+
+
+def complete_target(ctx: typer.Context, incomplete: str) -> list[str]:
+    """Years, days, parts and solutions; for run also input names."""
+    sols = all_solutions()
+    year = default_year()
+    words = {".", *(f"{s.part.year}/" for s in sols)}
+    for s in sols:
+        p = s.part
+        for prefix in (f"{p.year}/", "") if p.year == year else (f"{p.year}/",):
+            words |= {f"{prefix}{p.day}", f"{prefix}{p.day}{p.part}", f"{prefix}{p.day}{p.part}.{s.lang}"}
+    if ctx.info_name == "run":
+        words |= set(complete_input(ctx, ""))
+    return sorted(w for w in words if w.startswith(incomplete))
+
+
+def complete_input(ctx: typer.Context, incomplete: str) -> list[str]:
+    target = ctx.params.get("target")
+    with contextlib.suppress(Exception, typer.Exit):
+        names = {"input"}
+        for s in select(parse(target), target is not None):
+            names |= {l.name for l in read_ans(s.part)[0]} | {f.stem for f in s.part.dir.glob("*.txt")}
+        return sorted(n for n in names if n.startswith(incomplete))
+    return []
+
+
+TARGET_HELP = "12a, 2022/12a, 12a.rs, 2024/, . or a path; the current part if omitted"
+Target = Annotated[Optional[str], typer.Argument(help=TARGET_HELP, autocompletion=complete_target, show_default=False)]
+
+app = typer.Typer(
+    help="Get puzzles, run solutions, submit answers. Without a command: where you are.",
+    context_settings={"help_option_names": ["-h", "--help"]},
+    pretty_exceptions_show_locals=False,
+)
+
+
+@app.callback(invoke_without_command=True)
+def main(ctx: typer.Context) -> None:
+    # Locked, commands would read ciphertext and new files would be committed in plaintext.
+    smudge = subprocess.run(["git", "config", "--get", "filter.git-crypt.smudge"], cwd=ROOT, capture_output=True)
+    if ctx.invoked_subcommand != "unlock" and smudge.returncode:
+        fail("puzzle data is encrypted: run 'aoc unlock' first")
+    if ctx.invoked_subcommand is None:
+        status()
+
+
+@app.command("get", rich_help_panel="Workflows")
+def get_command(target: Target = None) -> None:
+    """Fetch and extract a part.
+
+    Without a target: the current part. A part solved in the browser moves on to the next."""
+    sol, reason = resolve(target)
+    ui = UI()
+    ui.group(str(sol), reason)
+    get(ui, sol.part, refresh=target is None)
+
+
+@app.command("run", rich_help_panel="Workflows")
+def run_command(
+    target: Annotated[
+        Optional[str],
+        typer.Argument(
+            help="12a, 2022/12a, 12a.rs, 2024/, . or a path; every solution it matches. "
+            "The solution edited last if omitted",
+            autocompletion=complete_target,
+            show_default=False,
+        ),
+    ] = None,
+    input: Annotated[
+        Optional[str],
+        typer.Argument(help="input, example2, ...; all examples if omitted", autocompletion=complete_input, show_default=False),
+    ] = None,
+) -> None:
+    """Run solutions and compare their answers.
+
+    An unsolved input offers to submit; a correct answer gets and scaffolds the next part.
+    Piped input runs once, unchecked: blinks=25 aoc run 11a < custom.txt"""
+    raise typer.Exit(run(target, input))
+
+
+@app.command("fetch", rich_help_panel="Steps")
+def fetch_command(target: Target = None) -> None:
+    """Download a day's input, puzzle text and accepted answers."""
+    sol, reason = resolve(target)
+    ui = UI()
+    ui.group(str(sol), reason)
+    fetch(ui, sol.part.year, sol.part.day)
+
+
+@app.command("extract", rich_help_panel="Steps")
+def extract_command(target: Target = None) -> None:
+    """Write a day's examples and parameters into its .ans files (asks Claude)."""
+    sol, reason = resolve(target)
+    ui = UI()
+    ui.group(str(sol), reason)
+    extract(ui, sol.part)
+
+
+@app.command("scaffold", rich_help_panel="Steps")
+def scaffold_command(target: Target = None) -> None:
+    """Create a solution file: the template, or a copy of part a for part b."""
+    sol, reason = resolve(target)
+    ui = UI()
+    ui.group(str(sol), reason)
+    scaffold(ui, sol)
+
+
+@app.command("submit", rich_help_panel="Steps")
+def submit_command(
+    target: Target = None,
+    answer: Annotated[Optional[str], typer.Argument(help="the answer; with one argument, it is the answer", show_default=False)] = None,
+) -> None:
+    """Send an answer to AoC and record the verdict in the part's .ans file."""
+    if answer is None:
+        target, answer = None, target
+    if not answer:
+        fail("no answer: aoc submit [target] <answer>")
+    sol, reason = resolve(target)
+    ui = UI()
+    ui.group(str(sol), reason)
+    submit(ui, sol.part, answer)
+
+
+@app.command("unlock", rich_help_panel="Steps")
+def unlock_command() -> None:
+    """Decrypt the puzzle data in a fresh clone, once per clone.
+
+    The key is `git-crypt export-key - | base64`, kept in the password manager."""
+    key = base64.b64decode(getpass.getpass("git-crypt key (base64): "))
+    with tempfile.NamedTemporaryFile() as f:  # readable only by you
+        f.write(key)
+        f.flush()
+        subprocess.run(["git-crypt", "unlock", f.name], cwd=ROOT, check=True)
+
+
+if __name__ == "__main__":
+    app()
