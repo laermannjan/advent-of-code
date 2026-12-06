@@ -102,9 +102,12 @@ def test_refusal(repo):
     assert aoc.refusal(part, "1100") == [("2024/11a", "v"), ("is solved", "w")]
 
 
-def test_submit_names_a_day(repo):
-    with pytest.raises(SystemExit):
-        aoc.submit_command(".")  # the root: the current part would be a default
+def test_submit_names_a_day(repo, monkeypatch):
+    put(repo, "2026/day05/a.py")
+    monkeypatch.chdir(repo / "2026/day05")
+    for target in (".", "b", "a.py", "2026/"):
+        with pytest.raises(SystemExit):
+            aoc.submit_command(target)
 
 
 def test_lists_examples(tmp_path):

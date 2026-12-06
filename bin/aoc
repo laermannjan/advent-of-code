@@ -1106,7 +1106,7 @@ def scaffold_command(target: Target = None, /) -> int:
 
 @app.command(name="submit", group=STEPS, sort_key=4)
 def submit_command(
-    target: Annotated[str, Parameter(help=TARGETS, completer=complete_target)],
+    target: Annotated[str, Parameter(help="the day: 12a, 2022/12a, 12a.rs", completer=complete_target)],
     answer: Annotated[str | None, Parameter(help="the answer; the solution's on the input if omitted")] = None,
     /,
 ) -> int:
@@ -1115,8 +1115,8 @@ def submit_command(
     Without an answer, runs the part's solution on its input and sends its last line.
     Usually not needed: `aoc run input` offers to submit.
     """
-    if parse(target).day is None:  # never a part picked by default
-        fail(f"{target} names no day: aoc submit 12a [answer]")
+    if not ((m := TOKEN.fullmatch(target)) and m[2]):  # typed, never a default or the directory's
+        fail(f"bad target {target!r}: submit needs the day, like 12a or 2022/12a")
     ui, sol = start(target)
     if answer is None:
         if solved(sol.part):  # don't run a solution only to refuse its answer
