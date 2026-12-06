@@ -17,7 +17,6 @@ import signal
 import stat
 import subprocess
 import sys
-import tempfile
 import termios
 import threading
 import time
@@ -147,6 +146,7 @@ def solved(part: Part) -> bool:
 
 
 def append_line(path: Path, line: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
     text = path.read_text() if path.exists() else ""
     path.write_text(text + ("\n" if text and not text.endswith("\n") else "") + line + "\n")
 
@@ -163,10 +163,20 @@ def record(part: Part, answer: str) -> None:
             break
     else:
         rows.append(f"input  {answer}")
+    part.dir.mkdir(parents=True, exist_ok=True)
     part.ans.write_text("\n".join(rows) + "\n")
 
 
 WRONG = re.compile(r"#\s*wrong\s+(\S+)(?:\s+too\s+(high|low))?")
+
+
+def refusal(part: Part, answer: str) -> list | None:
+    """Why an answer is not sent, as a note; None if it can be."""
+    if solved(part):
+        return [(str(part), "v"), ("is solved", "w")]
+    if not answer or re.search(r"\s", answer):
+        return [("not one word", "w")]  # .ans lines split on spaces
+    return ruled_out(answer, read_ans(part)[1])
 
 
 def ruled_out(answer: str, comments: list[str]) -> list | None:
@@ -232,8 +242,9 @@ def parse(target: str | None) -> Spec:
     """A path keeps what it names, so `.` at the root is every year. A token or no target
     gets year and day from the current directory, then the default year."""
     here = where(Path.cwd()) or Spec()
-    if target is not None and Path(target).exists():
-        spec = where(Path(target))
+    path = where(Path(target)) if target is not None else None
+    if path or target is not None and Path(target).exists():  # 2026/day07/b.py before scaffold
+        spec = path
         if spec is None:
             fail(f"{target} is not a year, day or solution of this repo")
     else:
@@ -317,6 +328,8 @@ def resolve(target: str | None) -> tuple[Sol, str | None]:
         part = Part(year, spec.day, spec.part or ("b" if later else "a"))
         if not spec.part and later:
             reason = f"{spec.day}a solved"
+    if part.part not in parts_of(part.year, part.day):
+        fail(f"{part.year}/{part.day} has only one part")
     return Sol(part, spec.lang or pick_lang(part)), reason
 
 
@@ -443,6 +456,7 @@ class Action:
         if self.watch and not changes and icon == "·" and not value:
             value = "up to date"
         self.icon, self.value = icon, value
+        self.ui.bad |= icon in "!✗"
         secs = time.monotonic() - self.t0
         con.print(row(icon, self.what, value, note, secs if self.timed or secs >= 1 else None), soft_wrap=True)
         for mark, path in changes:
@@ -486,6 +500,7 @@ class UI:
         self.con = console or Console(highlight=False)
         self.live = self.con.is_terminal
         self.groups = 0
+        self.bad = False  # a line ended in ! or ✗: the exit code is 1
         self.counts: Counter[str] = Counter()
         self.failed: list[tuple[str, str, str | None]] = []
         self.t0 = time.monotonic()
@@ -503,6 +518,7 @@ class UI:
         return Action(self, what, progress, watch, timed)
 
     def row(self, icon: str, what: str, value: str = "", note=()) -> None:
+        self.bad |= icon in "!✗"
         self.con.print(row(icon, what, value, note), soft_wrap=True)
 
     def ask(self, what: str) -> bool:
@@ -521,7 +537,7 @@ class UI:
     def summary(self) -> int:
         """Counts, total time and every failure; the exit code."""
         if not self.counts:
-            return 0
+            return int(self.bad)
         t = Text()
         counts = [(self.counts["✓"], "passed", "green"), (len(self.failed), "failed", "red"), (self.counts["?"], "unknown", "yellow")]
         for i, (n, word, style) in enumerate(c for c in counts if c[0]):
@@ -540,7 +556,7 @@ class UI:
                     t.append(", ")
                     t.append_text(styled([("want", "w"), (want, "v")]))
                 self.con.print(t, soft_wrap=True)
-        return 1 if self.failed else 0
+        return int(self.bad)
 
 
 # --- Running solutions ---------------------------------------------------------------
@@ -566,9 +582,7 @@ installed: set[int] = set()
 def install(year: int) -> None:
     """The year's tools, once per command; each `mise run` would check again (0.15 s)."""
     if year not in installed:
-        r = subprocess.run(["mise", "-C", str(ROOT / str(year)), "install", "-q"], env=ENV, capture_output=True, text=True)
-        if r.returncode:
-            raise Problem("mise install failed", [(r.stderr.strip().splitlines()[-1:] or [""])[0], "w"])
+        sh("mise", "install", "-q", cwd=ROOT / str(year))
         installed.add(year)
 
 
@@ -625,6 +639,8 @@ def execute(sol: Sol, stdin, env: dict[str, str], show) -> Result:
                     emit(key.data, rest[key.data])
                     rest[key.data] = b""
         code = proc.wait()
+        if held and len(held.strip()) > 40:  # judge cuts the value column
+            show(held)
     except BaseException:
         with contextlib.suppress(ProcessLookupError):
             os.killpg(proc.pid, signal.SIGKILL)  # mise, cargo and the solution
@@ -667,7 +683,9 @@ def plan(sol: Sol, name: str | None) -> Plan:
     keys = {k for l in lines for k in l.params}
     if name:
         chosen = [l for l in lines if l.name == name] or [Line(name, {}, None)]
-        return Plan(chosen, keys, missing=name == "input" and not (p.dir / "input.txt").exists())
+        if name == "input" and not (p.dir / "input.txt").exists():
+            return Plan([], keys, [("no", "w"), ("input.txt", "v")], missing=True)
+        return Plan(chosen, keys)
     examples = [l for l in lines if l.name != "input"]
     if examples:
         return Plan(examples, keys)
@@ -712,7 +730,7 @@ def run(target: str | None, name: str | None) -> int:
     ui = UI()
     reason = None if target else "edited last"
 
-    if stdin_piped():
+    if name is None and stdin_piped():
         if len(sols) > 1:
             fail(f"{target} matches {len(sols)} solutions; piped input goes to one")
         sol = sols[0]
@@ -738,7 +756,8 @@ def run(target: str | None, name: str | None) -> int:
             done += 1
             # The only run of a command keeps its output, even on ✓.
             icon, res = run_line(ui, sol, line, p.keys, total == 1, (done, total) if total > 1 else None)
-            unsolved = name == "input" and line.want is None and icon == "?"
+            # Conveniences are for one solution; a run over many never submits or fetches.
+            unsolved = len(sols) == 1 and name == "input" and line.want is None and icon == "?"
             if unsolved and res and res.outs == 1 and ui.live and sys.stdin.isatty():
                 if offer(ui, sol.part, res.out) == "correct":
                     chain(ui, sol)
@@ -889,8 +908,7 @@ def submit(ui: UI, part: Part, answer: str) -> str | None:
     """Send an answer; record an accepted one, or a rejected one as a comment."""
     verdict = None
     with ui.action(f"submit {answer}", watch=[part.dir]) as a:
-        why = [(str(part), "v"), ("is solved", "w")] if solved(part) else ruled_out(answer, read_ans(part)[1])
-        if why:
+        if why := refusal(part, answer):
             a.end("·", "not sent", why)
             return None
         form = {"level": "1" if part.part == "a" else "2", "answer": answer}
@@ -912,13 +930,23 @@ def submit(ui: UI, part: Part, answer: str) -> str | None:
 def offer(ui: UI, part: Part, answer: str) -> str | None:
     """`run input`'s offer to submit an unsolved part's answer."""
     what = f"submit {answer}"
-    if why := ruled_out(answer, read_ans(part)[1]):
+    if why := refusal(part, answer):
         ui.row("·", what, "not sent", why)
         return None
     if not ui.ask(what):
         ui.row("·", what, "skipped")
         return None
     return submit(ui, part, answer)
+
+
+def answer_of(ui: UI, sol: Sol) -> str | None:
+    """`submit`'s answer when none is given: the solution's last line on the input."""
+    p = plan(sol, "input")
+    if not p.lines:
+        ui.row("!", "run input", "none", p.note)
+        return None
+    _, res = run_line(ui, sol, p.lines[0], p.keys, True, None)
+    return res.out if res and not res.code and res.out else None
 
 
 def chain(ui: UI, sol: Sol) -> None:
@@ -931,7 +959,7 @@ def chain(ui: UI, sol: Sol) -> None:
 
 def status() -> None:
     ui = UI()
-    year = default_year()
+    year = parse(None).year  # the current directory's, as for the parts below
     days = range(1, last_day(year) + 1)
     total = sum(len(parts_of(year, d)) for d in days)
     stars = sum(solved(Part(year, d, p)) for d in days for p in parts_of(year, d))
@@ -1044,48 +1072,55 @@ def run_command(
 ) -> int:
     """Run solutions and compare their answers.
 
-    An unsolved input offers to submit; a correct answer gets, extracts and scaffolds the
-    next part. Missing data is fetched first. Piped input runs once, unchecked:
-    blinks=25 aoc run 11a < custom.txt
+    For one solution: missing data is fetched first; an unsolved input offers to submit,
+    and a correct answer gets, extracts and scaffolds the next part. Piped input, with no
+    input named, runs once, unchecked: blinks=25 aoc run 11a < custom.txt
     """
     require_unlocked()
     return run(target, input)
 
 
 @app.command(name="get", group=STEPS, sort_key=1)
-def get_command(target: Target = None, /) -> None:
+def get_command(target: Target = None, /) -> int:
     """Download a day's input, puzzle text and accepted answers."""
     ui, sol = start(target)
     get(ui, sol.part.year, sol.part.day)
+    return int(ui.bad)
 
 
 @app.command(name="extract", group=STEPS, sort_key=2)
-def extract_command(target: Target = None, /) -> None:
+def extract_command(target: Target = None, /) -> int:
     """Write a day's examples and parameters into its .ans files (asks Claude)."""
     ui, sol = start(target)
     extract(ui, sol.part)
+    return int(ui.bad)
 
 
 @app.command(name="scaffold", group=STEPS, sort_key=3)
-def scaffold_command(target: Target = None, /) -> None:
+def scaffold_command(target: Target = None, /) -> int:
     """Create a solution file: the template, or a copy of part a for part b."""
     ui, sol = start(target)
     scaffold(ui, sol)
+    return int(ui.bad)
 
 
 @app.command(name="submit", group=STEPS, sort_key=4)
 def submit_command(
-    target: Target = None,
-    answer: Annotated[str | None, Parameter(help="the answer; with one argument, it is the answer")] = None,
+    target: Annotated[str, Parameter(help=TARGETS, completer=complete_target)],
+    answer: Annotated[str | None, Parameter(help="the answer; the solution's on the input if omitted")] = None,
     /,
-) -> None:
-    """Send an answer to AoC and record the verdict in the part's .ans file."""
-    if answer is None:
-        target, answer = None, target
-    if not answer:
-        fail("no answer: aoc submit [target] <answer>")
+) -> int:
+    """Send an answer to AoC and record the verdict in the part's .ans file.
+
+    Without an answer, runs the part's solution on its input and sends its last line.
+    Usually not needed: `aoc run input` offers to submit.
+    """
     ui, sol = start(target)
+    answer = answer if answer is not None else answer_of(ui, sol)
+    if answer is None:
+        return 1
     submit(ui, sol.part, answer)
+    return int(ui.bad)
 
 
 @app.command(name="unlock", group=SETUP, sort_key=1)
@@ -1094,11 +1129,12 @@ def unlock_command() -> None:
 
     The key is `git-crypt export-key - | base64`, kept in the password manager.
     """
-    key = base64.b64decode(getpass.getpass("git-crypt key (base64): "))
-    with tempfile.NamedTemporaryFile() as f:  # readable only by you
-        f.write(key)
-        f.flush()
-        subprocess.run(["git-crypt", "unlock", f.name], cwd=ROOT, check=True)
+    try:
+        key = base64.b64decode(getpass.getpass("git-crypt key (base64): "), validate=True)
+    except ValueError:
+        fail("not a base64 key")
+    if subprocess.run(["git-crypt", "unlock", "/dev/stdin"], cwd=ROOT, input=key).returncode:
+        fail("git-crypt unlock failed")
 
 
 @app.command(name="completions", group=SETUP, sort_key=2)
@@ -1114,5 +1150,24 @@ def completions_command(shell: Literal["fish", "zsh", "bash"], /) -> None:
     print(script)
 
 
+STOPS = (signal.SIGINT, signal.SIGHUP, signal.SIGTERM)
+
+
+def stop(signum: int, _) -> None:
+    """Ctrl-C, a closed terminal, kill: unwind once, so execute() can kill the solution, which
+    runs in its own session and hears none of them. uv forwards each signal to aoc again;
+    a second one would interrupt that cleanup."""
+    for s in STOPS:
+        signal.signal(s, signal.SIG_IGN)
+    if signum == signal.SIGINT:
+        raise KeyboardInterrupt
+    sys.exit(128 + signum)
+
+
 if __name__ == "__main__":
-    app()
+    for sig in STOPS:
+        signal.signal(sig, stop)
+    try:
+        app()
+    except KeyboardInterrupt:
+        sys.exit(130)

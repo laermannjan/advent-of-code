@@ -53,6 +53,13 @@ def test_paths_and_cwd(repo, monkeypatch):
     assert aoc.parse(None) == aoc.Spec(2024, 12)
     assert aoc.parse("b") == aoc.Spec(2024, 12, "b", None)
     assert aoc.parse("2022/3") == aoc.Spec(2022, 3)
+    monkeypatch.chdir(repo)
+    assert aoc.parse("2026/day07/b.py") == aoc.Spec(2026, 7, "b", "py")  # not scaffolded yet
+    with pytest.raises(SystemExit):
+        aoc.resolve("2025/12b")
+    put(repo, "2025/day12/a.ans", "input 3\n")
+    with pytest.raises(SystemExit):
+        aoc.resolve("2025/b")  # the current part is 2025/12a, which has no b
 
 
 def test_select(repo, monkeypatch):
@@ -81,6 +88,31 @@ def test_ans(repo):
     assert aoc.solved(part) and "input  blinks=25  183435" in part.ans.read_text()
     aoc.record(part, "999")  # never overwrites an accepted answer
     assert "999" not in part.ans.read_text()
+    aoc.record(aoc.Part(2024, 12, "a"), "5")  # a day without a folder yet
+    assert (repo / "2024/day12/a.ans").read_text() == "input  5\n"
+
+
+def test_refusal(repo):
+    part = aoc.Part(2024, 11, "a")
+    put(repo, "2024/day11/a.ans", "# wrong 1200 too high\n")
+    assert aoc.refusal(part, "12 34") == [("not one word", "w")]
+    assert aoc.refusal(part, "1300")[1] == ("was too high", "w")
+    assert aoc.refusal(part, "1100") is None
+    aoc.record(part, "1100")
+    assert aoc.refusal(part, "1100") == [("2024/11a", "v"), ("is solved", "w")]
+
+
+def test_lists_examples(tmp_path):
+    ans = tmp_path / "a.ans"
+    for text, want in (("input  5\n# wrong 7 too low\n", False), ("# no examples\n", True), ("example 3\n", True)):
+        ans.write_text(text)
+        assert aoc.extraction.lists_examples(ans) is want
+
+
+def test_plan_without_input(repo):
+    put(repo, "2024/day11/a.ans", "input  blinks=25\nexample 7\n")
+    p = aoc.plan(aoc.Sol(aoc.Part(2024, 11, "a"), "py"), "input")
+    assert (p.lines, p.missing, p.note) == ([], True, [("no", "w"), ("input.txt", "v")])
 
 
 def test_ruled_out():
@@ -138,6 +170,19 @@ def test_judge():
     assert aoc.judge("42", R(0, "", 0, ""), p)[1] == "no output"
     assert aoc.judge("42", R(1, "", 0, "boom"), p)[:2] == ("!", "exit 1")
     assert aoc.judge(None, R(0, "7", 1, ""), p)[:2] == ("?", "7")
+
+
+def test_problem_note_renders(tmp_path):
+    with pytest.raises(aoc.Problem) as e:
+        aoc.sh("ls", "no-such-file", cwd=tmp_path)
+    assert aoc.styled(e.value.note).plain  # install() fails through sh(), whose note renders
+
+
+def test_exit_code():
+    ui = aoc.UI(Console(file=io.StringIO()))
+    with ui.action("get 2026/7"):
+        raise aoc.Problem("no cookie")
+    assert ui.bad and ui.summary() == 1
 
 
 def test_piped_output_is_plain():

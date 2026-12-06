@@ -97,10 +97,12 @@ TAG = re.compile(r"</?(?:em|span|a|b|i|sup|sub|code)(?:\s[^<>]*)?>")
 
 
 def lists_examples(ans: Path) -> bool:
-    """Any line but `input`, including `# no examples`."""
-    return ans.exists() and any(
-        line.split() and line.split()[0] != "input" for line in ans.read_text().splitlines()
-    )
+    """An example line or `# no examples`; `# wrong` and other comments don't count."""
+    for line in ans.read_text().splitlines() if ans.exists() else []:
+        words = line.split()
+        if line.strip().startswith("# no examples") or words and words[0][0] != "#" and words[0] != "input":
+            return True
+    return False
 
 
 def key(name: str) -> str:
@@ -176,7 +178,7 @@ def extract(day: Path, parts: str, model: str = "opus") -> float | None:
 
         ans = day / f"{p}.ans"
         old = ans.read_text().splitlines() if ans.exists() else []
-        # Every run lists all parameters, the input line too: the real values. fetch adds
+        # Every run lists all parameters, the input line too: the real values. get adds
         # the accepted answer to it once the part is solved.
         added = [" ".join(x for x in (n, params(v), a) if x) for n, v, a in runs] or ["# no examples"]
         if vary:

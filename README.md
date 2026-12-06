@@ -58,11 +58,11 @@ example2  blinks=25  55312
 | Command | Does |
 |---|---|
 | `aoc` | progress of the year, what `scaffold` and `run` would pick and why |
-| `aoc run [target] [input]` | run every solution the target matches against its examples, one input (`input`, `example2`) or stdin; gets missing data first; an unsolved input offers to submit, a correct answer gets and scaffolds the next part |
+| `aoc run [target] [input]` | run every solution the target matches against its examples, one input (`input`, `example2`) or stdin (when no input is named); with one solution it gets missing data first, an unsolved input offers to submit, and a correct answer sets up the next part |
 | `aoc get [target]` | input, puzzle text and accepted answers of a day; records a part solved in the browser |
 | `aoc extract [target]` | example inputs, parameters and answers from the puzzle text |
 | `aoc scaffold [target]` | a solution from `template.*` (part b copies a); the first in a year and language also sets up the year's project |
-| `aoc submit [target] <answer>` | send an answer, record the verdict |
+| `aoc submit <target> [answer]` | send an answer (without one, the solution's last line on the input), record the verdict |
 | `aoc unlock` | decrypt the puzzle data in a fresh clone |
 | `aoc completions fish` | the completion script (also `zsh`, `bash`) |
 

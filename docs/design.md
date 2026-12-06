@@ -92,7 +92,7 @@ Two layers. Steps do what they are told: one thing to one target, never another 
 | `aoc get [target]` | step | a day's input, puzzle text and accepted answers |
 | `aoc extract [target]` | step | a part's examples and parameters from the puzzle text (asks Claude, see Extraction) |
 | `aoc scaffold [target]` | step | a solution file, and the year's language project if it is the first |
-| `aoc submit [target] <answer>` | step | send an answer, record AoC's verdict |
+| `aoc submit <target> [answer]` | step | send an answer (without one, the solution's last line on the input), record AoC's verdict |
 | `aoc unlock` | setup | decrypt the puzzle data in a fresh clone (once per clone) |
 | `aoc completions <shell>` | setup | print the completion script for fish, zsh or bash |
 
@@ -102,10 +102,12 @@ Replaced: `bs` (by `scaffold` then `run`, and by `run`'s chain after a correct a
 - `extract`: for each part shown in `puzzle.html` whose `.ans` has no example line and no `# no examples` (see Extraction).
 - A new day: `aoc scaffold` (the current part's file), then `aoc run`, which gets and extracts the examples it is missing. A part solved in the browser: `aoc get` records its answer, and the current part moves on. A `get` workflow (`get` plus `extract`) was dropped 2026-12-06: two of the three setup steps, neither a step nor the whole job.
 - `scaffold`: copies `template.<lang>`, or for part b the part a solution in the same language; for Rust adds the `[[bin]]` entry; the first solution of a language in a year creates the year's project (Toolchain versions). It writes code only, never data, and `get` writes data only, so the two work in either order.
-- `submit`: posts the answer, then by verdict: correct, the answer is added to the part's `input` line; too high, too low or wrong, a `# wrong` comment in the `.ans`; too recent, says how long to wait. It refuses an answer already rejected or outside a recorded too high/too low bound, and says why. ASCII-art answers are typed: `aoc submit 2021/13b EFJKZLBL`.
+- `submit`: posts the answer, then by verdict: correct, the answer is added to the part's `input` line; too high, too low or wrong, a `# wrong` comment in the `.ans`; too recent, says how long to wait. It refuses an answer of more than one word, one already rejected or outside a recorded too high/too low bound, and says why. The target is required (an answer is never sent to a part picked by default); without an answer it runs the part's solution on its input and sends its last stdout line, which an offer would not take (more than one line). Mostly `run input`'s offer submits. ASCII-art answers are typed: `aoc submit 2021/13b EFJKZLBL`.
 - `unlock`: prompts for the base64 git-crypt key (from the password manager, made with `git-crypt export-key - | base64`).
 
 No command overwrites user content (solutions, examples, `.ans` lines); `get` and `submit` only add an answer to an `input` line, `submit` a comment.
+
+Exit code: 2 for a command line `aoc` cannot use, 1 when a line ended in `!` or `✗`, else 0.
 
 ## Targets
 
@@ -133,12 +135,13 @@ A first word that is a bare name (letters, digits, `-`, `_`; not `a` or `b`) is 
 
 ## Run
 
-1. Input piped or redirected: one run on it, no compare, no fetch.
+1. Input piped or redirected, and no input named: one run on it, no compare, no fetch. A named input wins over a pipe, so `aoc run . input` works from a git hook.
 2. Selection, per solution: no input name, every line of `<part>.ans` but `input` (the examples); `input`, the input line; any other name, that input's lines. No example lines: `example*.txt` unchecked, unless the file says `# no examples`.
-3. Missing data: with one solution, `run` takes the `get` step first, and `extract` too when it runs examples (shown like any step); with several, it never fetches.
+3. Missing data: with one solution, `run` takes the `get` step first, and `extract` too when it runs examples (shown like any step); with several, it never fetches, and a missing `input.txt` is `· run input none`, not a failure.
 4. Per line: unset every parameter named in the file, export the line's parameters, run, compare; `?` or no expected answer only shows the value.
-5. `aoc run input` on an unsolved part, from a terminal, exit code 0 and one stdout line: asks to submit. Enter submits (the `submit` step), any other key skips. After a correct answer: `get`, `extract` and `scaffold` for the next part (part b, or the next day's a, which before unlock only says when).
-6. Solutions run one after another, never in parallel. However many a target selects, the output follows the same rules (Output): `aoc run . input` is 208 groups and the usual summary.
+5. `aoc run input` with one solution, on an unsolved part, from a terminal, exit code 0 and one stdout line: asks to submit. Enter submits (the `submit` step), any other key skips. After a correct answer: `get`, `extract` and `scaffold` for the next part (part b, or the next day's a, which before unlock only says when).
+6. Conveniences are for one solution, typed by hand: fetching missing data, the offer to submit and setting up the next part. A run over several solutions only runs and compares. Installing a year's tools is not one of them: every run needs it.
+7. Solutions run one after another, never in parallel. However many a target selects, the output follows the same rules (Output): `aoc run . input` is 208 groups and the usual summary.
 
 Parameters for own runs come from the shell: `blinks=25 aoc run 11a < custom.txt`.
 
@@ -268,6 +271,7 @@ Built in one go on branch `cli` (2026-12-06): the tool, then one commit switchin
 - Checked in a terminal emulator (pyte over a pseudo-terminal): the live zone mid-run, kept output, the submit question, Ctrl-C (no process left).
 - Checked on real days: `get` and `extract` on a solved day (up to date, no request), before an unlock (`not yet`, nothing created); `scaffold` for py, go, rs and a language without a template, in throwaway years.
 - The first version kept the output of every named input on `✓`; `aoc run . input` printed 61,000 lines. Now only a command's only run keeps it.
+- After the review (2026-12-06): SIGHUP, SIGTERM and Ctrl-C mid-run leave no process behind (uv forwards each signal to `aoc` again, so it acts on the first and ignores the rest); `unlock` in a throwaway git-crypt clone with a right, a wrong and a malformed key; `aoc run . input` with stdin piped gives the same 210 verdicts.
 - Not yet checked against AoC: a submit. The first real one is the next unsolved part.
 
 The first redesign (2026-10-07 to 2026-12-02) replaced the `aoc` script with mise tasks, moved expected answers from `solution*.txt` into `.ans` files, backfilled accepted answers and extracted every day's examples; see this file's git history.
