@@ -1,7 +1,7 @@
 #!/usr/bin/env -S uv run --script --quiet
 # /// script
 # requires-python = ">=3.12"
-# dependencies = ["typer"]
+# dependencies = ["cyclopts", "rich"]
 # ///
 """aoc: get puzzles, run solutions, submit answers. Design and rationale: docs/design.md."""
 
@@ -18,9 +18,11 @@ import stat
 import subprocess
 import sys
 import tempfile
+import termios
 import threading
 import time
 import tomllib
+import tty
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -28,9 +30,10 @@ from collections import Counter, deque
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Annotated, Optional
+from typing import Annotated, Literal, NoReturn
 
-import typer
+from cyclopts import App, Parameter
+from cyclopts import Group as Panel
 from rich.console import Console, Group
 from rich.live import Live
 from rich.text import Text
@@ -200,9 +203,9 @@ REPO_PATH = re.compile(r"(\d{4})(?:/day(\d\d)(?:/([ab])\.(\w+))?)?/?")
 INPUT_NAME = re.compile(r"[a-z][a-z0-9_-]*")
 
 
-def fail(message: str) -> None:
+def fail(message: str) -> NoReturn:
     Console(stderr=True, highlight=False).print(Text(f"aoc: {message}", style="red"))
-    raise typer.Exit(2)
+    sys.exit(2)
 
 
 def where(path: Path) -> Spec | None:
@@ -461,6 +464,20 @@ class Action:
         return False
 
 
+def getchar() -> str:
+    """One key from the terminal, without waiting for Enter."""
+    fd = sys.stdin.fileno()
+    old = termios.tcgetattr(fd)
+    try:
+        tty.setraw(fd)
+        key = os.read(fd, 8)  # all bytes of an escape sequence, so none leak into the shell
+    finally:
+        termios.tcsetattr(fd, termios.TCSADRAIN, old)
+    if key == b"\x03":
+        raise KeyboardInterrupt
+    return key.decode(errors="replace")
+
+
 class UI:
     """The only thing that prints. On a terminal it redraws the busy action in place;
     piped, it prints the same lines once, without colour."""
@@ -491,7 +508,7 @@ class UI:
     def ask(self, what: str) -> bool:
         """The question is the action line itself; Enter says yes."""
         self.con.print(row("?", what, "", [("Enter", "v"), ("to submit, any other key to skip", "w")]), end="")
-        key = typer.getchar()
+        key = getchar()
         self.con.file.write("\r\x1b[2K")
         self.con.file.flush()
         return key in ("\r", "\n")
@@ -563,6 +580,9 @@ class Result:
     err: str  # last non-blank stderr line, trimmed
 
 
+MISE_FAILED = re.compile(r"\[exec:\w+\] ERROR task failed")
+
+
 def execute(sol: Sol, stdin, env: dict[str, str], show) -> Result:
     """Run a solution, passing each line of its output to `show` as it arrives; the last
     stdout line is the answer, so it is held back."""
@@ -574,6 +594,8 @@ def execute(sol: Sol, stdin, env: dict[str, str], show) -> Result:
     def emit(stream: str, raw: bytes) -> None:
         nonlocal held, outs
         text = raw.decode(errors="replace")
+        if stream == "err" and MISE_FAILED.fullmatch(text.strip()):
+            return  # mise's own note; the action line says it
         if text.strip():
             last[stream] = text.strip()
             outs += stream == "out"
@@ -636,7 +658,7 @@ class Plan:
     lines: list[Line]
     keys: set[str]  # every parameter the .ans names, unset for runs that don't set it
     note: list = field(default_factory=list)  # why there is nothing to run
-    missing: bool = False  # data that `get` or `fetch` would bring
+    missing: bool = False  # data that `get` (and `extract`) would bring
 
 
 def plan(sol: Sol, name: str | None) -> Plan:
@@ -703,18 +725,19 @@ def run(target: str | None, name: str | None) -> int:
 
     plans = {sol: plan(sol, name) for sol in sols}
     total, done = sum(len(p.lines) for p in plans.values()), 0
-    keep = name is not None and len(sols) == 1  # a named input's output stays, even on ✓
     for sol, p in plans.items():
         ui.group(str(sol), reason)
         if len(sols) == 1 and p.missing:
-            fetch(ui, sol.part.year, sol.part.day) if name == "input" else get(ui, sol.part)
+            if get(ui, sol.part.year, sol.part.day) and name != "input":
+                extract(ui, sol.part)
             p = plan(sol, name)
             total = len(p.lines)
         if not p.lines:
             ui.row("·", f"run {name or 'examples'}", "none", p.note)
         for line in p.lines:
             done += 1
-            icon, res = run_line(ui, sol, line, p.keys, keep, (done, total) if total > 1 else None)
+            # The only run of a command keeps its output, even on ✓.
+            icon, res = run_line(ui, sol, line, p.keys, total == 1, (done, total) if total > 1 else None)
             unsolved = name == "input" and line.want is None and icon == "?"
             if unsolved and res and res.outs == 1 and ui.live and sys.stdin.isatty():
                 if offer(ui, sol.part, res.out) == "correct":
@@ -782,10 +805,10 @@ def parse_reply(page: str) -> tuple[str, str | None]:
 # --- Steps ---------------------------------------------------------------------------
 
 
-def fetch(ui: UI, year: int, day: int) -> bool:
+def get(ui: UI, year: int, day: int) -> bool:
     """A day's input, puzzle text (until it shows every answer) and accepted answers."""
     d = ROOT / str(year) / f"day{day:02}"
-    with ui.action(f"fetch {year}/{day}", watch=[d]) as a:
+    with ui.action(f"get {year}/{day}", watch=[d]) as a:
         if datetime.now(timezone.utc) < unlocks(year, day):
             a.end("·", "not yet", unlock_note(year, day))
             return False
@@ -817,19 +840,6 @@ def extract(ui: UI, part: Part) -> None:
         else:
             cost = extraction.extract(part.dir, parts_of(part.year, part.day))
             a.end("·", note=[(f"${cost:.2f}", "v")] if cost else [])
-
-
-def get(ui: UI, part: Part, refresh: bool = False) -> bool:
-    """fetch and extract. With refresh, a part solved in the browser moves on to the next."""
-    if not fetch(ui, part.year, part.day):
-        return False
-    if refresh:
-        new, _ = current(part.year)
-        if new.day != part.day and not fetch(ui, new.year, new.day):
-            return False
-        part = new
-    extract(ui, part)
-    return True
 
 
 def sh(*cmd: str, cwd: Path) -> str:
@@ -912,9 +922,10 @@ def offer(ui: UI, part: Part, answer: str) -> str | None:
 
 
 def chain(ui: UI, sol: Sol) -> None:
-    """After a correct answer: get and scaffold the next part."""
+    """After a correct answer: get, extract and scaffold the next part."""
     nxt = sol.part.next()
-    if nxt and get(ui, nxt):
+    if nxt and get(ui, nxt.year, nxt.day):
+        extract(ui, nxt)
         scaffold(ui, Sol(nxt, sol.lang))
 
 
@@ -930,11 +941,11 @@ def status() -> None:
     nxt, why = resolve(None)
     last = select(parse(None), False)
     for cmd, what, reason in (
-        ("aoc get", str(nxt), why),
+        *[("aoc scaffold", str(nxt), why)] * (not nxt.file.exists()),
         ("aoc run", str(last[0]) if last else "nothing yet", "edited last" if last else None),
         ("aoc --help", "every command", None),
     ):
-        t = Text(f"  {cmd:<11} {what:<14}")
+        t = Text(f"  {cmd:<13} {what:<14}".rstrip())
         if reason:
             t.append(f"  {reason}", style="dim italic")
         ui.con.print(t)
@@ -943,8 +954,8 @@ def status() -> None:
 # --- Command line --------------------------------------------------------------------
 
 
-def complete_target(ctx: typer.Context, incomplete: str) -> list[str]:
-    """Years, days, parts and solutions; for run also input names."""
+def solution_words() -> set[str]:
+    """Years, days, parts and solutions; the default year's also without the year."""
     sols = all_solutions()
     year = default_year()
     words = {".", *(f"{s.part.year}/" for s in sols)}
@@ -952,128 +963,155 @@ def complete_target(ctx: typer.Context, incomplete: str) -> list[str]:
         p = s.part
         for prefix in (f"{p.year}/", "") if p.year == year else (f"{p.year}/",):
             words |= {f"{prefix}{p.day}", f"{prefix}{p.day}{p.part}", f"{prefix}{p.day}{p.part}.{s.lang}"}
-    if ctx.info_name == "run":
-        words |= set(complete_input(ctx, ""))
-    return sorted(w for w in words if w.startswith(incomplete))
+    return words
 
 
-def complete_input(ctx: typer.Context, incomplete: str) -> list[str]:
-    target = ctx.params.get("target")
-    with contextlib.suppress(Exception, typer.Exit):
+def complete_target(ctx) -> list[str]:
+    """Existing solutions and the current part, which may not exist yet."""
+    cur, _ = current(default_year())
+    words = solution_words() | {f"{cur.day}{cur.part}", str(cur)}
+    return sorted(w for w in words if w.startswith(ctx.incomplete))
+
+
+def input_names(target: str | None) -> set[str]:
+    with contextlib.suppress(Exception, SystemExit):
         names = {"input"}
         for s in select(parse(target), target is not None):
             names |= {l.name for l in read_ans(s.part)[0]} | {f.stem for f in s.part.dir.glob("*.txt")}
-        return sorted(n for n in names if n.startswith(incomplete))
-    return []
+        return names
+    return set()
 
 
-TARGET_HELP = "12a, 2022/12a, 12a.rs, 2024/, . or a path; the current part if omitted"
-Target = Annotated[Optional[str], typer.Argument(help=TARGET_HELP, autocompletion=complete_target, show_default=False)]
+def complete_run_target(ctx) -> list[str]:
+    """Targets, and the input names of the solution edited last (`aoc run input`)."""
+    return sorted(w for w in solution_words() | input_names(None) if w.startswith(ctx.incomplete))
 
-app = typer.Typer(
+
+def complete_input(ctx) -> list[str]:
+    typed = ctx.get("target")
+    return sorted(n for n in input_names(typed and typed.raw) if n.startswith(ctx.incomplete))
+
+
+def require_unlocked() -> None:
+    # Locked, commands would read ciphertext and new files would be committed in plaintext.
+    smudge = subprocess.run(["git", "config", "--get", "filter.git-crypt.smudge"], cwd=ROOT, capture_output=True)
+    if smudge.returncode:
+        fail("puzzle data is encrypted: run 'aoc unlock' first")
+
+
+def start(target: str | None) -> tuple[UI, Sol]:
+    """A step's part and its group."""
+    require_unlocked()
+    sol, reason = resolve(target)
+    ui = UI()
+    ui.group(str(sol), reason)
+    return ui, sol
+
+
+TARGETS = "12a, 2022/12a, 12a.rs, 2024/, . or a path"
+Target = Annotated[str | None, Parameter(help=f"{TARGETS}; the current part if omitted", completer=complete_target)]
+WORKFLOWS, STEPS, SETUP = (Panel.create_ordered(name) for name in ("Workflows", "Steps", "Setup"))
+
+app = App(
+    name="aoc",
     help="Get puzzles, run solutions, submit answers. Without a command: where you are.",
-    context_settings={"help_option_names": ["-h", "--help"]},
-    pretty_exceptions_show_locals=False,
+    version_flags=[],
+    help_flags=["--help", "-h"],
+    group_commands=SETUP,
 )
 
 
-@app.callback(invoke_without_command=True)
-def main(ctx: typer.Context) -> None:
-    # Locked, commands would read ciphertext and new files would be committed in plaintext.
-    smudge = subprocess.run(["git", "config", "--get", "filter.git-crypt.smudge"], cwd=ROOT, capture_output=True)
-    if ctx.invoked_subcommand != "unlock" and smudge.returncode:
-        fail("puzzle data is encrypted: run 'aoc unlock' first")
-    if ctx.invoked_subcommand is None:
-        status()
+@app.default
+def status_command() -> None:
+    """Where you are: the year's progress, and what scaffold and run would pick."""
+    require_unlocked()
+    status()
 
 
-@app.command("get", rich_help_panel="Workflows")
-def get_command(target: Target = None) -> None:
-    """Fetch and extract a part.
-
-    Without a target: the current part. A part solved in the browser moves on to the next."""
-    sol, reason = resolve(target)
-    ui = UI()
-    ui.group(str(sol), reason)
-    get(ui, sol.part, refresh=target is None)
-
-
-@app.command("run", rich_help_panel="Workflows")
+@app.command(name="run", group=WORKFLOWS)
 def run_command(
     target: Annotated[
-        Optional[str],
-        typer.Argument(
-            help="12a, 2022/12a, 12a.rs, 2024/, . or a path; every solution it matches. "
-            "The solution edited last if omitted",
-            autocompletion=complete_target,
-            show_default=False,
+        str | None,
+        Parameter(
+            help=f"{TARGETS}; every solution it matches. The solution edited last if omitted",
+            completer=complete_run_target,
         ),
     ] = None,
     input: Annotated[
-        Optional[str],
-        typer.Argument(help="input, example2, ...; all examples if omitted", autocompletion=complete_input, show_default=False),
+        str | None, Parameter(help="input, example2, ...; all examples if omitted", completer=complete_input)
     ] = None,
-) -> None:
+    /,
+) -> int:
     """Run solutions and compare their answers.
 
-    An unsolved input offers to submit; a correct answer gets and scaffolds the next part.
-    Piped input runs once, unchecked: blinks=25 aoc run 11a < custom.txt"""
-    raise typer.Exit(run(target, input))
+    An unsolved input offers to submit; a correct answer gets, extracts and scaffolds the
+    next part. Missing data is fetched first. Piped input runs once, unchecked:
+    blinks=25 aoc run 11a < custom.txt
+    """
+    require_unlocked()
+    return run(target, input)
 
 
-@app.command("fetch", rich_help_panel="Steps")
-def fetch_command(target: Target = None) -> None:
+@app.command(name="get", group=STEPS, sort_key=1)
+def get_command(target: Target = None, /) -> None:
     """Download a day's input, puzzle text and accepted answers."""
-    sol, reason = resolve(target)
-    ui = UI()
-    ui.group(str(sol), reason)
-    fetch(ui, sol.part.year, sol.part.day)
+    ui, sol = start(target)
+    get(ui, sol.part.year, sol.part.day)
 
 
-@app.command("extract", rich_help_panel="Steps")
-def extract_command(target: Target = None) -> None:
+@app.command(name="extract", group=STEPS, sort_key=2)
+def extract_command(target: Target = None, /) -> None:
     """Write a day's examples and parameters into its .ans files (asks Claude)."""
-    sol, reason = resolve(target)
-    ui = UI()
-    ui.group(str(sol), reason)
+    ui, sol = start(target)
     extract(ui, sol.part)
 
 
-@app.command("scaffold", rich_help_panel="Steps")
-def scaffold_command(target: Target = None) -> None:
+@app.command(name="scaffold", group=STEPS, sort_key=3)
+def scaffold_command(target: Target = None, /) -> None:
     """Create a solution file: the template, or a copy of part a for part b."""
-    sol, reason = resolve(target)
-    ui = UI()
-    ui.group(str(sol), reason)
+    ui, sol = start(target)
     scaffold(ui, sol)
 
 
-@app.command("submit", rich_help_panel="Steps")
+@app.command(name="submit", group=STEPS, sort_key=4)
 def submit_command(
     target: Target = None,
-    answer: Annotated[Optional[str], typer.Argument(help="the answer; with one argument, it is the answer", show_default=False)] = None,
+    answer: Annotated[str | None, Parameter(help="the answer; with one argument, it is the answer")] = None,
+    /,
 ) -> None:
     """Send an answer to AoC and record the verdict in the part's .ans file."""
     if answer is None:
         target, answer = None, target
     if not answer:
         fail("no answer: aoc submit [target] <answer>")
-    sol, reason = resolve(target)
-    ui = UI()
-    ui.group(str(sol), reason)
+    ui, sol = start(target)
     submit(ui, sol.part, answer)
 
 
-@app.command("unlock", rich_help_panel="Steps")
+@app.command(name="unlock", group=SETUP, sort_key=1)
 def unlock_command() -> None:
     """Decrypt the puzzle data in a fresh clone, once per clone.
 
-    The key is `git-crypt export-key - | base64`, kept in the password manager."""
+    The key is `git-crypt export-key - | base64`, kept in the password manager.
+    """
     key = base64.b64decode(getpass.getpass("git-crypt key (base64): "))
     with tempfile.NamedTemporaryFile() as f:  # readable only by you
         f.write(key)
         f.flush()
         subprocess.run(["git-crypt", "unlock", f.name], cwd=ROOT, check=True)
+
+
+@app.command(name="completions", group=SETUP, sort_key=2)
+def completions_command(shell: Literal["fish", "zsh", "bash"], /) -> None:
+    """Print the shell completion script.
+
+    fish: `aoc completions fish | source` in ~/.config/fish/completions/aoc.fish loads it
+    at the first tab, always matching this aoc.
+    """
+    script = app.generate_completion(prog_name="aoc", shell=shell)
+    if shell == "fish":  # after `aoc`, commands only, no file names
+        script += "\ncomplete -c aoc -n __fish_use_subcommand -f\n"
+    print(script)
 
 
 if __name__ == "__main__":

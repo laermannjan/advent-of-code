@@ -30,12 +30,12 @@ Unchanged: `YEAR/dayDD/` holds data and solutions; `YEAR/` holds each language's
 
 ```
 2023/day11/
-  puzzle.html    puzzle article(s) as served                     fetch
-  input.txt      personal input                                  fetch
+  puzzle.html    puzzle article(s) as served                     get
+  input.txt      personal input                                  get
   example.txt    example input, copied verbatim from the page    extract
   example2.txt   any name works (larger.txt, edge.txt)           extract
-  a.ans          expected answers for a.*                        extract, fetch, submit
-  b.ans          expected answers for b.*                        extract, fetch, submit
+  a.ans          expected answers for a.*                        extract, get, submit
+  b.ans          expected answers for b.*                        extract, get, submit
   a.py  b.py     solutions; only [ab].<ext> counts               scaffold
 ```
 
@@ -56,7 +56,7 @@ example  expansion_factor=100      8410
 - The same input may appear on several lines with different parameter values.
 - Every line of a part lists all of its parameters, the `input` line too (with the real values), so each line says fully what it runs.
 - Answer `?`: run, don't compare (ASCII-art answers, examples a solution cannot solve).
-- The `input` line's parameters come from `extract`, its answer from the puzzle page (`fetch`); never typed.
+- The `input` line's parameters come from `extract`, its answer from the puzzle page (`get`) or from `submit`; never typed.
 - Rejected answers are kept as comments, `# wrong 1200 too high` (`submit`), so they are never sent twice.
 - A part is solved when its `input` line has an answer.
 - `input.txt`, `example*.txt` and `puzzle.*` are git-crypt encrypted (`.gitattributes`). Every command but `unlock` refuses to run while the clone is locked: it would read ciphertext, and new files would be committed in plaintext.
@@ -87,25 +87,25 @@ Two layers. Steps do what they are told: one thing to one target, never another 
 
 | Command | Kind | Does |
 |---|---|---|
-| `aoc` | workflow | status: the year's progress, what `get` and `run` would pick and why, the commands |
-| `aoc get [target]` | workflow | `fetch` and `extract` for the current part |
-| `aoc run [target] [input]` | workflow | run solutions and compare; on an unsolved input, offer to submit (see Run) |
-| `aoc fetch [target]` | step | a day's input, puzzle text and accepted answers |
+| `aoc` | workflow | status: the year's progress, what `scaffold` and `run` would pick and why, the commands |
+| `aoc run [target] [input]` | workflow | run solutions and compare; gets missing data first; on an unsolved input, offer to submit (see Run) |
+| `aoc get [target]` | step | a day's input, puzzle text and accepted answers |
 | `aoc extract [target]` | step | a part's examples and parameters from the puzzle text (asks Claude, see Extraction) |
 | `aoc scaffold [target]` | step | a solution file, and the year's language project if it is the first |
 | `aoc submit [target] <answer>` | step | send an answer, record AoC's verdict |
-| `aoc unlock` | step | decrypt the puzzle data in a fresh clone (once per clone) |
+| `aoc unlock` | setup | decrypt the puzzle data in a fresh clone (once per clone) |
+| `aoc completions <shell>` | setup | print the completion script for fish, zsh or bash |
 
-Replaced: `bs` (by `get`, and by `run`'s chain after a correct answer), `load` (`fetch`), `new` (`scaffold`), `check` (`aoc run . input`). The language adapters stay hidden `exec:<lang>` mise tasks (Wiring).
+Replaced: `bs` (by `scaffold` then `run`, and by `run`'s chain after a correct answer), `load` (`get`), `new` (`scaffold`), `check` (`aoc run . input`). The language adapters stay hidden `exec:<lang>` mise tasks (Wiring).
 
-- `fetch`: `input.txt` if missing; `puzzle.html` until it shows every answer; the accepted answer from "Your puzzle answer was", added to the part's `input` line. Before the day unlocks it sends nothing and creates nothing (not even the day folder) and says when it unlocks.
+- `get`: `input.txt` if missing; `puzzle.html` until it shows every answer; the accepted answer from "Your puzzle answer was", added to the part's `input` line. Before the day unlocks it sends nothing and creates nothing (not even the day folder) and says when it unlocks.
 - `extract`: for each part shown in `puzzle.html` whose `.ans` has no example line and no `# no examples` (see Extraction).
-- `get`: before unlock, says when; part b before part a is solved, says so; creates nothing in both cases. Without a target it first refreshes the current day's answers, so a part solved in the browser moves on to the next part.
+- A new day: `aoc scaffold` (the current part's file), then `aoc run`, which gets and extracts the examples it is missing. A part solved in the browser: `aoc get` records its answer, and the current part moves on. A `get` workflow (`get` plus `extract`) was dropped 2026-12-06: two of the three setup steps, neither a step nor the whole job.
 - `scaffold`: copies `template.<lang>`, or for part b the part a solution in the same language; for Rust adds the `[[bin]]` entry; the first solution of a language in a year creates the year's project (Toolchain versions). It writes code only, never data, and `get` writes data only, so the two work in either order.
 - `submit`: posts the answer, then by verdict: correct, the answer is added to the part's `input` line; too high, too low or wrong, a `# wrong` comment in the `.ans`; too recent, says how long to wait. It refuses an answer already rejected or outside a recorded too high/too low bound, and says why. ASCII-art answers are typed: `aoc submit 2021/13b EFJKZLBL`.
 - `unlock`: prompts for the base64 git-crypt key (from the password manager, made with `git-crypt export-key - | base64`).
 
-No command overwrites user content (solutions, examples, `.ans` lines); `fetch` only adds an answer to an `input` line, `submit` only adds a comment.
+No command overwrites user content (solutions, examples, `.ans` lines); `get` and `submit` only add an answer to an `input` line, `submit` a comment.
 
 ## Targets
 
@@ -135,9 +135,9 @@ A first word that is a bare name (letters, digits, `-`, `_`; not `a` or `b`) is 
 
 1. Input piped or redirected: one run on it, no compare, no fetch.
 2. Selection, per solution: no input name, every line of `<part>.ans` but `input` (the examples); `input`, the input line; any other name, that input's lines. No example lines: `example*.txt` unchecked, unless the file says `# no examples`.
-3. Missing data: with one solution, `run` takes the `get` step first (shown like any step); with several, it never fetches.
+3. Missing data: with one solution, `run` takes the `get` step first, and `extract` too when it runs examples (shown like any step); with several, it never fetches.
 4. Per line: unset every parameter named in the file, export the line's parameters, run, compare; `?` or no expected answer only shows the value.
-5. `aoc run input` on an unsolved part, from a terminal, exit code 0 and one stdout line: asks to submit. Enter submits (the `submit` step), any other key skips. After a correct answer: `get` and `scaffold` for the next part (part b, or the next day's a, which before unlock only says when).
+5. `aoc run input` on an unsolved part, from a terminal, exit code 0 and one stdout line: asks to submit. Enter submits (the `submit` step), any other key skips. After a correct answer: `get`, `extract` and `scaffold` for the next part (part b, or the next day's a, which before unlock only says when).
 6. Solutions run one after another, never in parallel. However many a target selects, the output follows the same rules (Output): `aoc run . input` is 208 groups and the usual summary.
 
 Parameters for own runs come from the shell: `blinks=25 aoc run 11a < custom.txt`.
@@ -168,7 +168,7 @@ failed:
   ? run input                1234                                     0.81s
   ✓ submit 1234              correct
       ~ 2026/day07/a.ans
-  · fetch 2026/7
+  · get 2026/7
       ~ 2026/day07/puzzle.html
   · extract 2026/7               $0.05
       + 2026/day07/b.ans
@@ -177,13 +177,13 @@ failed:
       + 2026/day07/b.py
 ```
 
-- Groups: everything a command does belongs to a part. A group starts with the part (`2026/7a.py`) and the reason of a default target; its actions are indented one level; groups are separated by a blank line. The steps for the next part (`fetch`, `extract`, `scaffold`) stay in the group of the part that led to them and name their target, so every line is a command you could type.
-- Action line: icon, verb and object (`run example2 blinks=6`, `submit 1234`, `get 2026/7b`), value, secondary information, time.
+- Groups: everything a command does belongs to a part. A group starts with the part (`2026/7a.py`) and the reason of a default target; its actions are indented one level; groups are separated by a blank line. The steps for the next part (`get`, `extract`, `scaffold`) stay in the group of the part that led to them and name their target, so every line is a command you could type.
+- Action line: icon, verb and object (`run example2 blinks=6`, `submit 1234`, `get 2026/7`), value, secondary information, time.
 - Icons: `✓` correct, `✗` wrong, `!` broke (crash, error), `?` answer not known, `·` a step without a verdict, `⠸` busy.
 - Placement: while an action is busy, its line is the last line and is updated in place; what it prints goes above it. What a finished action left behind goes below it.
 - Drawing: two zones. Everything above the live zone is only appended to and never redrawn, so nothing off screen ever needs redrawing. The live zone, at most about 12 lines, holds the busy action and its last 10 output lines and is redrawn in place. When the action ends, the live zone is cleared and the action's final line is appended, with its output if that is kept; then the live zone holds the next action.
 - No modes: the renderer gets the same events every time (group starts, action starts, output line, action ends, file changed) and applies the same rules, whether a target selects one solution or 208. It looks at two visible facts only: whether an input was named, and whether it writes to a terminal.
-- A run's own output: above its line, `┌` then `│`. While busy, its last 10 lines (cut to the terminal width), and the line counts them (`2000 lines so far`). On `✓` they disappear; otherwise all of it is printed, at most the last 1000 lines with a note of how many came before. Naming an input keeps the output on `✓` too, when the target selects one solution (Open).
+- A run's own output: above its line, `┌` then `│`. While busy, its last 10 lines (cut to the terminal width), and the line counts them (`2000 lines so far`). On `✓` they disappear; otherwise all of it is printed, at most the last 1000 lines with a note of how many came before. When it is the command's only run, the output stays on `✓` too (`aoc run example`, `aoc run input`), so many runs never print everything.
 - Progress: when a command runs more than one thing, the busy line says which (`3 of 4`, `123 of 208`).
 - Files: below a step, `+` created, `~` changed, found by comparing the day folder before and after the step.
 - Submit: the question is the submit line itself (`? submit 1234  Enter to submit, any other key to skip`), then `✓ correct`, `✗ too high  wait 1 minute`, `· skipped` or `· not sent  1200 was too high`.
@@ -207,8 +207,8 @@ Every piece of text comes from something generic: reasons from target resolution
 
 ## Wiring
 
-- `bin/aoc`: a Python script run by uv (`#!/usr/bin/env -S uv run --script`), put on PATH inside the repo by mise (`[env] _.path`); it replaced `[shell_alias] aoc` and `mise-tasks/`. Its dependency, typer (which brings rich), is declared in the script's header and pinned in `bin/aoc.lock` (`uv lock --script bin/aoc`); uv installs it on first use. Startup measured 2026-12-06: 24 ms standard library only, 36 ms with rich, 49 ms with typer. Global mise tasks cannot show up, since `aoc` is not `mise run`.
-- typer: `aoc --help` with the commands in two panels (Workflows, Steps), and shell completion that asks `aoc` at tab time, so it completes years, days, parts, solutions and input names (`aoc --install-completion`, once per machine). rich: the live zone (redraw in place, cut to the terminal width, cursor restored, nothing live and no colour when piped, `NO_COLOR`). `typer.getchar` reads the submit question's key.
+- `bin/aoc`: a Python script run by uv (`#!/usr/bin/env -S uv run --script`), put on PATH inside the repo by mise (`[env] _.path`); it replaced `[shell_alias] aoc` and `mise-tasks/`. Its dependencies, cyclopts and rich, are declared in the script's header and pinned in `bin/aoc.lock` (`uv lock --script bin/aoc`); uv installs them on first use. Startup measured 2026-12-06: 24 ms standard library only, 36 ms with rich, 58 ms with cyclopts. Global mise tasks cannot show up, since `aoc` is not `mise run`.
+- cyclopts: `aoc --help` with the commands in three panels (Workflows, Steps, Setup), and `aoc completions fish`, a script that asks `aoc` at tab time, so it completes years, days, parts, solutions and input names. fish loads it from `~/.config/fish/completions/aoc.fish` containing `aoc completions fish | source`: at the first tab, always matching the current `aoc`. The script gets one extra line, `complete -c aoc -n __fish_use_subcommand -f`, so `aoc <tab>` offers commands only. rich: the live zone (redraw in place, cut to the terminal width, cursor restored, nothing live and no colour when piped, `NO_COLOR`). The submit question's key is read with termios.
 - One module, `bin/extract.py`, holds the extraction prompt; everything else is in `bin/aoc`. Workflows call steps as functions; only the `UI` class prints, from events (group, action start, output line, action end); file lines come from comparing the watched folders before and after a step.
 - Solutions run with uv's environment for the script removed (`VIRTUAL_ENV`, its `PATH` entry): every Python solution's `uv run` would warn about the wrong virtualenv. Each runs in its own process group; Ctrl-C kills the group (mise, cargo, the solution) and ends the action as `! interrupted`.
 - mise keeps: tool versions and year pins; the language adapters; `AOC_COOKIE` in `mise.local.toml` (gitignored); `PYTHONPATH` in root `mise.toml` (pyright needs it when its root is a year dir).
@@ -235,7 +235,7 @@ run = 'cargo run -qr --bin "$(dirname {{usage.file}})-$(basename {{usage.file}} 
 - Tests: `uv run --script bin/test_aoc.py` (pytest, in its own script header): targets, `.ans` parsing and recording, rejected answers, AoC's replies, unlock times, the current part, answer matching, piped output.
 - nvim (`.nvim.lua`): Ctrl-Enter `aoc run %`, Ctrl-Shift-Enter `aoc run % input`; the submit question appears in the terminal pane.
 
-Rejected: bash 5 via mise (no data structures, no tests, weak date handling; bash 3.2 was only chosen for macOS `/bin/bash`); Go or Rust (a build step, more code for HTTP and HTML); nushell (pre-1.0, breaks scripts between releases); the standard library alone (rich covers the live zone's edge cases, typer gives completion, uv makes both free to install); cyclopts (completes files beside the commands on `aoc <tab>`); fire (guesses types from values, weak help); a worktree for the redesign (git-crypt 0.8.0 cannot decrypt in a worktree unless its key is linked in by hand); an `aoc:` mise task namespace (a shell alias cannot turn `aoc get` into `aoc:get`); `task.disable_paths` with a `default` task (works, but unneeded once `aoc` is not `mise run`); icons only on screen and words when piped (output must not change when piped); debug output in a separate area from the results; a report style for targets of a year or more, folding parts that pass (a mode you would have to know about); running solutions in parallel.
+Rejected: bash 5 via mise (no data structures, no tests, weak date handling; bash 3.2 was only chosen for macOS `/bin/bash`); Go or Rust (a build step, more code for HTTP and HTML); nushell (pre-1.0, breaks scripts between releases); the standard library alone (rich covers the live zone's edge cases, cyclopts gives completion, uv makes both free to install); typer (since 0.29 it pulls in pydantic with compiled code; its completion script only via an option or a private function); fire (guesses types from values, weak help); a worktree for the redesign (git-crypt 0.8.0 cannot decrypt in a worktree unless its key is linked in by hand); an `aoc:` mise task namespace (a shell alias cannot turn `aoc get` into `aoc:get`); `task.disable_paths` with a `default` task (works, but unneeded once `aoc` is not `mise run`); icons only on screen and words when piped (output must not change when piped); debug output in a separate area from the results; a report style for targets of a year or more, folding parts that pass (a mode you would have to know about); running solutions in parallel.
 
 Verified in scratch dirs (mise 2026.10.3, fish): root task overridden by year `mise.toml`; `dir = "{{cwd}}"` runs in the `-C` dir with year pins applied; env parameters reach the solution through `mise run` and fish's `key=value cmd` prefix; `claude -p --json-schema` extraction (8 s, $0.03).
 
@@ -266,14 +266,14 @@ Built in one go on branch `cli` (2026-12-06): the tool, then one commit switchin
 
 - `aoc run . input` gives the same verdict as the old `aoc check` for all 210 solutions (208 pass, 2 unknown), in 2m00s.
 - Checked in a terminal emulator (pyte over a pseudo-terminal): the live zone mid-run, kept output, the submit question, Ctrl-C (no process left).
-- Checked on real days: `get`, `fetch` and `extract` on a solved day (up to date, no request), before an unlock (`not yet`, nothing created); `scaffold` for py, go, rs and a language without a template, in throwaway years.
+- Checked on real days: `get` and `extract` on a solved day (up to date, no request), before an unlock (`not yet`, nothing created); `scaffold` for py, go, rs and a language without a template, in throwaway years.
+- The first version kept the output of every named input on `✓`; `aoc run . input` printed 61,000 lines. Now only a command's only run keeps it.
 - Not yet checked against AoC: a submit. The first real one is the next unsolved part.
 
 The first redesign (2026-10-07 to 2026-12-02) replaced the `aoc` script with mise tasks, moved expected answers from `solution*.txt` into `.ans` files, backfilled accepted answers and extracted every day's examples; see this file's git history.
 
 ## Open
 
-- Kept output on `✓`: `aoc run . input` names an input, so the agreed rule kept the output of all 208 solutions (61,000 lines). Now: a named input keeps it only when the target selects one solution. Alternative: whenever a command does exactly one run.
 - The first line of an input as a short preview in run lines, with a maximum length; left out of the agreed output for now.
 
 ## TODO

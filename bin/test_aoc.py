@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.12"
-# dependencies = ["typer", "pytest"]
+# dependencies = ["cyclopts", "rich", "pytest"]
 # ///
 """Tests for bin/aoc's logic. Run: uv run --script bin/test_aoc.py"""
 
@@ -12,7 +12,6 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
-import typer
 from rich.console import Console
 
 HERE = Path(__file__).parent
@@ -41,7 +40,7 @@ def test_tokens(repo):
     assert aoc.parse("2022/3.rs") == aoc.Spec(2022, 3, None, "rs")
     assert aoc.parse("2024/") == aoc.Spec(2024, None, None, None)
     for bad in ("12x", "2024/26", "2024/25b", "123", "3.cobol"):
-        with pytest.raises(typer.Exit):
+        with pytest.raises(SystemExit):
             aoc.parse(bad)
 
 

@@ -3,15 +3,14 @@
 ## Quick start
 
 ```bash
-aoc              # where you are: progress, and what get and run would pick
-aoc get          # input, puzzle and examples of the current part
-aoc scaffold     # its solution file (part b copies a)
-aoc run          # run the solution edited last against its examples
+aoc              # where you are: progress, and what scaffold and run would pick
+aoc scaffold     # the current part's solution file (part b copies a)
+aoc run          # run the solution edited last against its examples, getting them first if missing
 aoc run input    # run it on your input; Enter submits, then the next part is set up
 aoc run . input  # rerun everything below here against the accepted answers
 ```
 
-`aoc` is `bin/aoc`, put on PATH inside the repo by mise; uv installs its dependencies on first use. Tab completion (commands, targets, input names): `aoc --install-completion`. Put your session cookie in `mise.local.toml` (gitignored):
+`aoc` is `bin/aoc`, put on PATH inside the repo by mise; uv installs its dependencies on first use. Tab completion (commands, targets, input names) in fish: put `aoc completions fish | source` in `~/.config/fish/completions/aoc.fish`. Put your session cookie in `mise.local.toml` (gitignored):
 
 ```toml
 [env]
@@ -50,26 +49,26 @@ example2  blinks=6   22
 example2  blinks=25  55312
 ```
 
-`aoc extract` fills the example lines and the `input` line's parameters (via `claude`); `aoc submit` and `aoc fetch` add the accepted answer once the part is solved, and `submit` keeps rejected answers as `# wrong 1200 too high`. `?` as answer means run without comparing.
+`aoc extract` fills the example lines and the `input` line's parameters (via `claude`); `aoc submit` and `aoc get` add the accepted answer once the part is solved, and `submit` keeps rejected answers as `# wrong 1200 too high`. `?` as answer means run without comparing.
 
 ## Commands
 
-Workflows decide what to do and show every step they take as a line; each step is a command of its own.
+`aoc` and `aoc run` decide what to do and show every step they take as a line; each step is a command of its own.
 
 | Command | Does |
 |---|---|
-| `aoc` | progress of the year, what `get` and `run` would pick and why |
-| `aoc get [target]` | `fetch` and `extract`; without a target, a part solved in the browser moves on to the next |
-| `aoc run [target] [input]` | run every solution the target matches against its examples, one input (`input`, `example2`) or stdin; an unsolved input offers to submit, a correct answer gets and scaffolds the next part |
-| `aoc fetch [target]` | input, puzzle text and accepted answers of a day |
+| `aoc` | progress of the year, what `scaffold` and `run` would pick and why |
+| `aoc run [target] [input]` | run every solution the target matches against its examples, one input (`input`, `example2`) or stdin; gets missing data first; an unsolved input offers to submit, a correct answer gets and scaffolds the next part |
+| `aoc get [target]` | input, puzzle text and accepted answers of a day; records a part solved in the browser |
 | `aoc extract [target]` | example inputs, parameters and answers from the puzzle text |
 | `aoc scaffold [target]` | a solution from `template.*` (part b copies a); the first in a year and language also sets up the year's project |
 | `aoc submit [target] <answer>` | send an answer, record the verdict |
 | `aoc unlock` | decrypt the puzzle data in a fresh clone |
+| `aoc completions fish` | the completion script (also `zsh`, `bash`) |
 
 A target is `[YEAR/][DAY][PART][.LANG]`, a year, `.` or a path: `12a`, `2022/5`, `3.rs`, `2024/`, `2024/day12/a.py`. `run` takes every solution a target matches, without one the solution edited last; the other commands take one part, without a target the current one. A default is printed with its reason (`edited last`, `5a solved`).
 
-Every line is an action: `✓` correct, `✗` wrong, `!` broke, `?` no answer to compare, `·` a step. A solution's own output shows above its line while it runs, and stays when the run is not `✓`.
+Every line is an action: `✓` correct, `✗` wrong, `!` broke, `?` no answer to compare, `·` a step. A solution's own output shows above its line while it runs, and stays when the run is not `✓` or was the command's only run.
 
 Parameters for your own input go in front: `blinks=25 aoc run 11a < custom.txt`.
 
