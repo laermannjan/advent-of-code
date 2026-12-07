@@ -1,0 +1,2 @@
+input  light_1_position=47,30 light_2_position=29,59 light_3_position=56,35 target_light=2026 42,37
+example light_1_position=11,20 light_2_position=10,22 light_3_position=12,20 target_light=7 12,22
