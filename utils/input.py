@@ -1,5 +1,6 @@
 import sys
-from typing import Generator, TextIO
+from collections.abc import Iterator
+from typing import TextIO
 
 
 def stdin() -> TextIO:
@@ -12,13 +13,13 @@ def lines() -> list[str]:
     return stdin().read().splitlines()
 
 
-def coords() -> Generator[tuple[tuple[int, int], str], None, None]:
+def coords() -> Iterator[tuple[tuple[int, int], str]]:
     for r, row in enumerate(lines()):
         for c, ele in enumerate(row):
             yield (r, c), ele
 
 
-def sections(gap: int = 1) -> Generator[list[str], None, None]:
+def sections(gap: int = 1) -> Iterator[list[str]]:
     empty_lines = 0
     section = []
     for line in lines():
