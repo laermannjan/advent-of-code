@@ -30,5 +30,7 @@ def sections(gap: int = 1) -> Iterator[list[str]]:
                 empty_lines = 0
                 section = []
         else:
+            section.extend("" for _ in range(empty_lines))
+            empty_lines = 0
             section.append(line)
     yield section
