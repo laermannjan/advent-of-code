@@ -1,5 +1,6 @@
 import sys
 from collections.abc import Iterator
+from itertools import groupby
 from typing import TextIO
 
 
@@ -20,17 +21,12 @@ def coords() -> Iterator[tuple[tuple[int, int], str]]:
 
 
 def sections(gap: int = 1) -> Iterator[list[str]]:
-    empty_lines = 0
     section = []
-    for line in lines():
-        if line == "":
-            empty_lines += 1
-            if empty_lines == gap:
-                yield section
-                empty_lines = 0
-                section = []
+    for is_empty, group in groupby(lines(), lambda line: line == ""):
+        group = list(group)
+        if not is_empty or len(group) < gap:
+            section += group
         else:
-            section.extend("" for _ in range(empty_lines))
-            empty_lines = 0
-            section.append(line)
+            yield section
+            section = []
     yield section
