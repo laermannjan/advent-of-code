@@ -78,7 +78,7 @@ A part's solution is a function: input → answer, with every rule of the part's
 - stdout: answer. stderr: anything (Python: `dbg()` from `utils`).
 - exit code != 0: failure.
 - Parts a and b are separate programs; b starts as a copy of a.
-- By hand: `blinks=6 python a.py < example2.txt`.
+- By hand: `blinks=6 uv run python a.py < example2.txt`.
 - Legacy: old solutions print the answer as the last stderr line or the last stdout line among debug output. A check passes if the expected answer equals the trimmed stdout, the last stdout line, or the last stderr line. Old solutions need no edit and no config.
 
 ## Commands
@@ -258,7 +258,7 @@ Old solutions must keep running. A language is pinned only where new versions br
 - Go: the `go` line in `go.mod`, run on the newest Go. Go promises compatibility, the `go` line keeps old behaviour (GODEBUG defaults), and `GOTOOLCHAIN=auto` fetches a newer Go if a module requires one.
 - Rust: edition and `Cargo.lock`, run on the newest stable (2026-12-02: 2021 and 2022 give the same results on 1.100.1 as on 1.98.1). If a year breaks, pin it in `YEAR/mise.toml` (`rust = "1.98"`), not in `rust-toolchain.toml`: mise sets `RUSTUP_TOOLCHAIN`, which overrides that file.
 - Zig: exact version in `YEAR/mise.toml` (2024: `0.17`); it breaks code with nearly every release and has no version file of its own. Lua: `5.4`, same file.
-- Root `mise.toml`: `latest` for every tool, the default for a new year. No `mise.lock` (removed 2026-12-02): it pinned only patch levels, froze `latest` at the day it was written, and printed a `lock rust@…` line on every run, because core:rust records no download URL and the entry never completes.
+- Root `mise.toml`: `latest` for every tool, the default for a new year. No Python there and no root `.python-version`: uv provides Python per year, and a root pin would also apply to `bin/aoc` and to `requires-python` of new years. No `mise.lock` (removed 2026-12-02): it pinned only patch levels, froze `latest` at the day it was written, and printed a `lock rust@…` line on every run, because core:rust records no download URL and the entry never completes.
 - `scaffold` writes the year's project when a language's first solution in it is created, with the language's own tools: Python `uv init --bare` and `uv python pin` with the current minor (`mise latest python`); Go `go mod init` (the `go` line is the current Go) with `lj/utils` replaced by `../utils`; Rust a `Cargo.toml` with edition 2024, `../utils/lib.rs` as its library and `itertools`. Zig and Lua have no template, so their pins are written by hand.
 - Pins decay too: an old toolchain stops working on a newer OS (Zig 0.13 no longer links on current macOS). Then port the solution instead of keeping the toolchain alive, and move the pin (2024/01 went from 0.13 to 0.17 on 2026-12-02).
 - Cached builds in `target/` hide a broken toolchain or linker (2026-12-02: an unaccepted Xcode license broke every fresh Rust build while `aoc check` passed). `cargo clean` before a full check when it matters.

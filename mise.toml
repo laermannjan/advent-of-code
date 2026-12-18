@@ -1,7 +1,6 @@
 # Defaults for new years. uv pins Python via YEAR/.python-version, other tools
 # are pinned in YEAR/mise.toml; go.mod and Cargo edition build fine on latest.
 [tools]
-python = "latest"
 uv = "latest"
 go = "latest"
 rust = "latest"
