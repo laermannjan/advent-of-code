@@ -8,7 +8,9 @@ import contextlib
 import importlib.machinery
 import importlib.util
 import io
+import os
 import sys
+import tomllib
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -262,6 +264,7 @@ def test_extract_needs_claude_only_when_asked(repo, monkeypatch):
     part, path = aoc.Part(2026, 7, "a"), repo / "path"
     path.mkdir()
     monkeypatch.setenv("PATH", str(path))
+    monkeypatch.delenv("AOC_EXTRACT", raising=False)
 
     def extract(**kw) -> tuple[bool, str]:
         out = io.StringIO()
@@ -280,7 +283,108 @@ def test_extract_needs_claude_only_when_asked(repo, monkeypatch):
     for reply in ("{}", "oops"):  # a success without a result
         claude.write_text(f"#!/bin/sh\necho '{reply}'\n")
         assert extract() == (False, "· extract 2026/7 skipped no result from claude")
+    claude.write_text("#!/bin/sh\ntouch asked\n")
+    monkeypatch.setenv("AOC_EXTRACT", "no")  # never asks Claude, not even when told to
+    assert extract() == (False, "· extract 2026/7 skipped off, see aoc setup")
+    assert extract(asked=True) == (True, "! extract 2026/7 failed off, see aoc setup")
     assert not part.ans.exists()
+
+
+def test_set_local(repo):
+    f = repo / "mise.local.toml"
+    aoc.set_local("AOC_COOKIE", "abc")
+    assert tomllib.loads(f.read_text()) == {"env": {"AOC_COOKIE": "abc"}}
+    assert f.stat().st_mode & 0o077 == 0  # a session is a password
+    f.write_text('# mine\n[tools]\nnode = "20"\n\n[env] # vars\nAOC_COOKIE = "old"\nX = "x"\n\n[tasks.a]\nrun = "b"\n')
+    aoc.set_local("AOC_COOKIE", "new")
+    aoc.set_local("AOC_EXTRACT", "no")
+    assert tomllib.loads(f.read_text()) == {
+        "tools": {"node": "20"},
+        "env": {"AOC_COOKIE": "new", "AOC_EXTRACT": "no", "X": "x"},
+        "tasks": {"a": {"run": "b"}},
+    }
+    assert f.read_text().startswith("# mine\n")
+    f.write_text('env = { X = "x" }\n')  # a form it does not edit stays as it is
+    with pytest.raises(aoc.Problem):
+        aoc.set_local("AOC_COOKIE", "new")
+    assert f.read_text() == 'env = { X = "x" }\n'
+
+
+def test_setup_installs_git_crypt(repo, monkeypatch):
+    path = repo / "path"
+    put(repo, "path/mise", """#!/bin/sh
+echo "$* | $MISE_CEILING_PATHS | $(/bin/ls -A "$MISE_CONFIG_DIR")" >> calls
+[ ! -e works ] || { echo "#!/bin/sh" > path/git-crypt; /bin/chmod +x path/git-crypt; }
+""").chmod(0o755)
+    monkeypatch.setenv("PATH", str(path))
+    monkeypatch.setitem(aoc.ENV, "PATH", str(path))
+    monkeypatch.setattr(aoc, "unlocked", lambda: False)
+    monkeypatch.setattr(aoc.getpass, "getpass", lambda prompt: "")
+
+    def setup(yes: bool) -> str:
+        out = io.StringIO()
+        ui = aoc.UI(Console(file=out, highlight=False))
+        monkeypatch.setattr(ui, "ask", lambda *args: yes)
+        aoc.setup_data(ui)
+        return " ".join(out.getvalue().split())
+
+    assert "· git-crypt skipped" in setup(False) and not (repo / "calls").exists()
+    assert "! git-crypt missing" in setup(True)  # mise could not install it
+    put(repo, "works")
+    assert "✓ git-crypt installed ? puzzle data locked" in setup(True)
+    # mise sees this repo's config only: no parent directory's, no global one.
+    assert set((repo / "calls").read_text().splitlines()) == {f"bootstrap packages apply --yes | {repo.parent} | "}
+    assert "git-crypt installed" not in setup(True)  # there already
+
+
+def test_setup(repo, monkeypatch):
+    put(repo, "path/git-crypt", """#!/bin/sh
+[ "$1" = lock ] && exec rm unlocked
+key=$(cat "$2")
+[ "$key" = nope ] || touch unlocked  # like git-crypt, also for another repo's key
+[ "$key" = key ] || { echo bad key >&2; exit 1; }
+""").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{repo / 'path'}:{os.environ['PATH']}")
+    monkeypatch.setattr(aoc, "unlocked", lambda: (repo / "unlocked").exists())
+    monkeypatch.delenv("AOC_COOKIE", raising=False)
+
+    def http(path, form=None, cookie=None):
+        if cookie == "good":
+            return b'<a href="/2026/auth/logout">[Log Out]</a><div class="user">Santa <span>1*</span></div>'
+        cookie and cookie.encode("latin-1")  # as urllib does
+        if cookie == "00":
+            raise aoc.Problem("HTTP 500")
+        return b'<a href="/2026/auth/login">[Log In]</a>'
+
+    monkeypatch.setattr(aoc, "http", http)
+
+    def setup(pasted: list[str], yes: bool) -> tuple[bool, str, dict]:
+        out = io.StringIO()
+        ui = aoc.UI(Console(file=out, highlight=False, width=200))
+        monkeypatch.setattr(ui, "ask", lambda *args: yes)
+        monkeypatch.setattr(aoc.getpass, "getpass", lambda prompt: pasted.pop(0))
+        aoc.setup(ui)
+        assert not pasted
+        return ui.bad, " ".join(out.getvalue().split()), tomllib.loads((repo / "mise.local.toml").read_text())["env"]
+
+    b64 = lambda key: aoc.base64.b64encode(key).decode()
+    bad, text, env = setup([b64(b"nope"), "session=00"], False)
+    assert bad and "! puzzle data still locked bad key" in text and "! AoC session rejected" in text
+    assert env == {"AOC_EXTRACT": "no"}
+    bad, text, env = setup([b64(b"another repo's"), ""], False)
+    assert bad and "! puzzle data still locked" in text and not aoc.unlocked()
+    bad, text, env = setup(["", "expired"], False)
+    assert bad and "· puzzle data skipped" in text and "! AoC session rejected" in text
+    bad, text, env = setup(["", "53616c…"], False)  # shortened by the browser
+    assert bad and "! AoC session rejected" in text
+    bad, text, env = setup([b64(b"key"), "session=good\n"], True)
+    assert not bad and "✓ puzzle data unlocked" in text and "✓ AoC session logged in as Santa" in text
+    assert env == {"AOC_EXTRACT": "yes", "AOC_COOKIE": "good"}
+    monkeypatch.setenv("AOC_COOKIE", "good")
+    assert not setup([], True)[0]  # what is done is only checked
+    monkeypatch.setenv("AOC_COOKIE", "00")
+    bad, text, _ = setup(["good"], True)
+    assert not bad and "· AoC session expired" in text and "✓ AoC session logged in as Santa" in text
 
 
 def test_ruled_out():
@@ -351,6 +455,15 @@ def test_exit_code():
     with ui.action("get 2026/7"):
         raise aoc.Problem("no cookie")
     assert ui.bad and ui.summary() == 1
+
+
+def test_questions_fit_one_line(monkeypatch):
+    monkeypatch.setattr(aoc, "getchar", lambda: "\r")
+    for what, *keys in (("submit 123456789012345", "to submit"), ("examples", "to let Claude extract them", "to do it by hand")):
+        out = io.StringIO()
+        assert aoc.UI(Console(file=out, force_terminal=True, color_system=None, width=80)).ask(what, *keys)
+        question = out.getvalue().split("\r")[0]  # what follows clears this one line
+        assert "\n" not in question and len(question) < 80
 
 
 def test_piped_output_is_plain():

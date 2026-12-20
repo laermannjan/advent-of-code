@@ -10,7 +10,7 @@ Status: tooling agreed 2026-10-07, merged into `main` 2026-12-02. CLI redesign (
 4. Archive guaranteed: any solution reruns years later and verifies itself.
 5. Print-debug freely; answer never polluted.
 6. Global helpers only for stable, correct primitives (input reading, iterators, gcd, dbg). Evolving helpers (Grid) stay per year: old code never constrains new code.
-7. Minimal glue, no env vars to configure (except the cookie), no flags.
+7. Minimal glue, no env vars to set by hand (`aoc setup` writes the cookie and the choice about Claude), no flags.
 8. Do what I want, built from do what I say: workflows chain steps, and every step is a command of its own. Every guess is printed with its reason and every step a workflow takes is shown, so all of it can be learned from the command line.
 9. Output readable at a glance: one meaning per style, each line useful on its own, the same text whether it goes to a terminal or a pipe.
 
@@ -59,7 +59,7 @@ example  expansion_factor=100      8410
 - The `input` line's parameters come from `extract`, its answer from the puzzle page (`get`) or from `submit`; never typed.
 - Rejected answers are kept as comments, `# wrong 1200 too high` (`submit`), so they are never sent twice.
 - A part is solved when its `input` line has an answer.
-- `input.txt`, `example*.txt` and `puzzle.*` are git-crypt encrypted (`.gitattributes`). Every command but `unlock` refuses to run while the clone is locked: it would read ciphertext, and new files would be committed in plaintext.
+- `input.txt`, `example*.txt` and `puzzle.*` are git-crypt encrypted (`.gitattributes`). Every command but `setup` refuses to run while the clone is locked: it would read ciphertext, and new files would be committed in plaintext.
 
 Rejected: year-first (`YEAR/py/`) and split (`data/` + `lang/YEAR/`) layouts, which only remove the Rust `[[bin]]` glue at the cost of moving every file. Per-example sidecars (`.a`, `.b`, `.env`), which multiply files and cannot vary parameters per part. Parameters in stdin or argv: stdin must stay the puzzle text, and argv needs a parser per language.
 
@@ -93,21 +93,21 @@ Two layers. Steps do what they are told: one thing to one target, never another 
 | `aoc extract [target]` | step | a part's examples and parameters from the puzzle text (asks Claude, see Extraction) |
 | `aoc scaffold [target]` | workflow | a solution file, and the year's language project if it is the first |
 | `aoc submit [target] [answer]` | step | send an answer (without one, ask to send the solution's last line on the input), record AoC's verdict |
-| `aoc unlock` | setup | decrypt the puzzle data in a fresh clone (once per clone) |
+| `aoc setup` | setup | what a fresh clone needs: decrypt the puzzle data, save the AoC session, choose whether Claude extracts examples |
 | `aoc completions <shell>` | setup | print the completion script for fish, zsh or bash |
 
 Replaced: `bs` (by `scaffold` then `run`, and by `run`'s chain after a correct answer), `load` (`get`), `new` (`scaffold`), `check` (`aoc run . input`). The language adapters stay hidden `exec:<lang>` mise tasks (Wiring).
 
 - `get`: `input.txt` if missing; `puzzle.html` until it shows every answer; the accepted answer from "Your puzzle answer was", added to the part's `input` line. Before the day unlocks it sends nothing and creates nothing (not even the day folder) and says when it unlocks.
-- `extract`: for each part shown in `puzzle.html` whose `.ans` has no example line and no `# no examples` (see Extraction). When Claude is missing or fails, a workflow skips the step, shows why (`· extract 2026/7  skipped  claude not found`) and goes on without examples; `aoc extract` itself fails. Later runs then don't download a puzzle text again that already shows the part.
+- `extract`: for each part shown in `puzzle.html` whose `.ans` has no example line and no `# no examples` (see Extraction). When Claude is missing, fails or was turned off in `aoc setup`, a workflow skips the step, shows why (`· extract 2026/7  skipped  claude not found`) and goes on without examples; `aoc extract` itself fails. Later runs then don't download a puzzle text again that already shows the part.
 - A new day: `aoc scaffold` (the current part's file), then `aoc run`, which gets and extracts the examples it is missing. A part solved in the browser: `aoc get` records its answer, and the current part moves on. A `get` workflow (`get` plus `extract`) was dropped 2026-12-06: two of the three setup steps, neither a step nor the whole job.
 - `scaffold`: copies `template.<lang>`, or for part b the part a solution in the same language; for Rust adds the `[[bin]]` entry; the first solution of a language in a year creates the year's project (Toolchain versions). It writes code only, never data, and `get` writes data only, so the two work in either order.
 - `submit`: posts the answer, then by verdict: correct, the answer is added to the part's `input` line; too high, too low or wrong, a `# wrong` comment in the `.ans`; too recent, says how long to wait. It refuses an answer of more than one word, one already rejected or outside a recorded too high/too low bound, and says why. Without an answer it runs the solution on its input and asks before sending its last stdout line, so it needs a terminal; unlike `run input`'s offer it also takes a solution that prints more than one line. The first argument is always the target, so a typed answer needs one (`aoc submit 12 4711`). Mostly `run input`'s offer submits. ASCII-art answers are typed: `aoc submit 2021/13b EFJKZLBL`.
-- `unlock`: prompts for the base64 git-crypt key (from the password manager, made with `git-crypt export-key - | base64`).
+- `setup`: three steps, each checked first and asked only if missing, so it can run again any time. A fresh clone starts it as `mise exec -- aoc setup`: `aoc` can't do mise's part itself, as it needs uv and its place on PATH from mise, but `mise exec` trusts the repo's config (for good) and installs the missing tools before it runs a command. Puzzle data: git-crypt itself, if it is missing, through `mise bootstrap packages apply`, where mise picks the package manager (an entry without one needs mise 2026.11.6); a plain `mise bootstrap` would also apply the packages, dotfiles and tasks of the user's global config and of parent directories, so `setup` hides those from it. Then the base64 git-crypt key (from the password manager, made with `git-crypt export-key - | base64`). AoC session: the cookie, checked against AoC's front page before it is saved. Examples: whether Claude extracts them, asked every time, since that is how to change it; after a no, `extract` never asks Claude. Cookie and choice go to `mise.local.toml` as `AOC_COOKIE` and `AOC_EXTRACT`.
 
 No command overwrites user content (solutions, examples, `.ans` lines); `get` and `submit` only add an answer to an `input` line, `submit` a comment.
 
-Exit code: 2 when `aoc` stops with an `aoc:` message (a bad target, locked data, a failed unlock), 1 when a line ended in `!` or `✗`, else 0.
+Exit code: 2 when `aoc` stops with an `aoc:` message (a bad target, locked data), 1 when a line ended in `!` or `✗`, else 0.
 
 ## Targets
 
@@ -214,7 +214,7 @@ Every piece of text comes from something generic: reasons from target resolution
 - cyclopts: `aoc --help` with the commands in three panels (Workflows, Steps, Setup), and `aoc completions fish`, a script that asks `aoc` at tab time, so it completes years, days, parts, solutions and input names. fish loads it from `~/.config/fish/completions/aoc.fish` containing `aoc completions fish | source`: at the first tab, always matching the current `aoc`. The script gets one extra line, `complete -c aoc -n __fish_use_subcommand -f`, so `aoc <tab>` offers commands only. rich: the live zone (redraw in place, cut to the terminal width, cursor restored, nothing live and no colour when piped, `NO_COLOR`). The submit question's key is read with termios.
 - One module, `bin/extract.py`, holds the extraction prompt; everything else is in `bin/aoc`. Workflows call steps as functions; only the `UI` class prints, from events (group, action start, output line, action end); file lines come from comparing the watched folders before and after a step.
 - Solutions run with uv's environment for the script removed (`VIRTUAL_ENV`, its `PATH` entry): every Python solution's `uv run` would warn about the wrong virtualenv. Each runs in its own process group; Ctrl-C kills the group (mise, cargo, the solution) and ends the action as `! interrupted`.
-- mise keeps: tool versions and year pins; the language adapters; `AOC_COOKIE` in `mise.local.toml` (gitignored); `PYTHONPATH` in root `mise.toml` (pyright needs it when its root is a year dir).
+- mise keeps: git-crypt, as a system package (`[bootstrap.packages]`, installed by `aoc setup`), since git calls it outside mise too and mise has it as a tool only through conda, with its own git and some 20 more packages; tool versions and year pins; the language adapters; `AOC_COOKIE` and `AOC_EXTRACT` in `mise.local.toml` (gitignored, written by `aoc setup`); `PYTHONPATH` in root `mise.toml` (pyright needs it when its root is a year dir).
 - Language adapters in root `mise.toml`; a year overrides one by defining the same task in its own `mise.toml`. Parameters pass through as env, so adapters forward nothing:
 
 ```toml
@@ -235,7 +235,7 @@ run = 'cargo run -qr --bin "$(dirname {{usage.file}})-$(basename {{usage.file}} 
 
 - Runs: `mise -C YEAR install` once per command, then `mise -C YEAR run -q exec:<lang> <file>` per run with `MISE_TASK_RUN_AUTO_INSTALL=false`. Measured 2026-12-06: 0.08 s per run instead of 0.23 s, the rest was mise's tool check; year pins still install when missing.
 - HTTP with `urllib`, the repo URL as User-Agent (AoC automation rules); one request per page, never in loops.
-- Tests: `uv run --script bin/test_aoc.py` (pytest, in its own script header): targets, `.ans` parsing and recording, rejected answers, AoC's replies, unlock times, the current part, answer matching, piped output.
+- Tests: `uv run --script bin/test_aoc.py` (pytest, in its own script header): targets, `.ans` parsing and recording, setup, rejected answers, AoC's replies, unlock times, the current part, answer matching, piped output.
 - nvim (`.nvim.lua`): Ctrl-Enter `aoc run %`, Ctrl-Shift-Enter `aoc run % input`; the submit question appears in the terminal pane.
 
 Rejected: bash 5 via mise (no data structures, no tests, weak date handling; bash 3.2 was only chosen for macOS `/bin/bash`); Go or Rust (a build step, more code for HTTP and HTML); nushell (pre-1.0, breaks scripts between releases); the standard library alone (rich covers the live zone's edge cases, cyclopts gives completion, uv makes both free to install); typer (since 0.29 it pulls in pydantic with compiled code; its completion script only via an option or a private function); fire (guesses types from values, weak help); a worktree for the redesign (git-crypt 0.8.0 cannot decrypt in a worktree unless its key is linked in by hand); an `aoc:` mise task namespace (a shell alias cannot turn `aoc get` into `aoc:get`); `task.disable_paths` with a `default` task (works, but unneeded once `aoc` is not `mise run`); icons only on screen and words when piped (output must not change when piped); debug output in a separate area from the results; a report style for targets of a year or more, folding parts that pass (a mode you would have to know about); running solutions in parallel.

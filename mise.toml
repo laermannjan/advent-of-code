@@ -7,6 +7,11 @@ rust = "latest"
 zig = "latest"
 lua = "5.4"
 
+# System packages, installed by `aoc setup` with the package manager mise picks (needs
+# mise 2026.11.6). git calls git-crypt itself, also where mise is not active, so it is no tool.
+[bootstrap.packages]
+git-crypt = "latest"
+
 [env]
 PYTHONPATH = "{{config_root}}" # solutions import `utils` from the repo root
 _.path = "{{config_root}}/bin" # aoc

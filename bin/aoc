@@ -10,6 +10,7 @@ import contextlib
 import getpass
 import glob
 import html
+import json
 import os
 import re
 import selectors
@@ -18,6 +19,7 @@ import signal
 import stat
 import subprocess
 import sys
+import tempfile
 import termios
 import threading
 import time
@@ -812,17 +814,17 @@ def run(target: str | None, name: str | None) -> int:
 # --- Talking to AoC ------------------------------------------------------------------
 
 
-def http(path: str, form: dict | None = None) -> bytes:
-    cookie = os.environ.get("AOC_COOKIE")
+def http(path: str, form: dict | None = None, cookie: str | None = None) -> bytes:
+    cookie = cookie or os.environ.get("AOC_COOKIE")
     if not cookie:
-        raise Problem("no cookie", [("set AOC_COOKIE in mise.local.toml", "w")])
+        raise Problem("no cookie", [("run aoc setup", "w")])
     data = urllib.parse.urlencode(form).encode() if form else None
     req = urllib.request.Request(f"https://adventofcode.com{path}", data, {"User-Agent": UA, "Cookie": f"session={cookie}"})
     try:
         with urllib.request.urlopen(req, timeout=30) as r:
             return r.read()
     except urllib.error.HTTPError as e:
-        raise Problem(f"HTTP {e.code}", [("AOC_COOKIE expired?" if e.code in (400, 500) else str(e.reason), "w")])
+        raise Problem(f"HTTP {e.code}", [("session expired? run aoc setup" if e.code in (400, 500) else str(e.reason), "w")])
     except urllib.error.URLError as e:
         raise Problem("offline", [(str(e.reason), "w")])
 
@@ -1040,6 +1042,142 @@ def status() -> None:
         ui.con.print(t)
 
 
+# --- Setup ---------------------------------------------------------------------------
+
+
+def unlocked() -> bool:
+    cmd = ["git", "config", "--get", "filter.git-crypt.smudge"]
+    return subprocess.run(cmd, cwd=ROOT, capture_output=True).returncode == 0
+
+
+def paste(what: str) -> str:
+    """A secret, read without showing it; empty to skip."""
+    return "".join(getpass.getpass(f"      {what}, Enter to skip: ").split())
+
+
+def set_local(key: str, value: str) -> None:
+    """Set a variable in mise.local.toml's [env], keeping the rest of the file."""
+    path = ROOT / "mise.local.toml"
+    text = path.read_text() if path.exists() else ""
+    line = f"{key} = {json.dumps(value)}"
+    for old, new in ((rf"^{key}\s*=.*$", line), (r"^(\[env\].*)$", rf"\1\n{line}")):
+        edited, n = re.subn(old, new, text, count=1, flags=re.M)
+        if n:
+            break
+    else:
+        edited = f"{text}\n[env]\n{line}\n" if text else f"[env]\n{line}\n"
+    try:
+        saved = tomllib.loads(edited)["env"][key] == value
+    except (ValueError, KeyError, TypeError):
+        saved = False
+    if not saved:
+        raise Problem("not saved", [(f"set {key} in mise.local.toml by hand", "w")])
+    path.touch()
+    path.chmod(0o600)  # a session is as good as a password
+    path.write_text(edited)
+
+
+def user_of(cookie: str) -> str | None:
+    """Who AoC says the session belongs to; None if it doesn't know it."""
+    try:
+        page = http("/", cookie=cookie).decode()
+    except Problem as e:
+        if e.value in ("HTTP 400", "HTTP 500"):  # its reply to a cookie it can't read
+            return None
+        raise
+    if "/auth/login" in page:
+        return None
+    m = re.search(r'<div class="user">([^<]+)', page)
+    return html.unescape(m[1]).strip() if m else "you"
+
+
+def install_git_crypt(ui: UI) -> bool:
+    """Install the packages mise.toml lists, with the package manager mise picks. mise would
+    add those of the user's own configs, so it gets to see this repo's only."""
+    if not ui.ask("git-crypt is missing", "to install it"):
+        ui.row("·", "git-crypt", "skipped")
+        return False
+    with tempfile.TemporaryDirectory() as empty:
+        only = {"MISE_CONFIG_DIR": empty, "MISE_CEILING_PATHS": str(ROOT.parent)}
+        subprocess.run(["mise", "bootstrap", "packages", "apply", "--yes"], cwd=ROOT, env=ENV | only)
+    if not shutil.which("git-crypt"):
+        ui.row("!", "git-crypt", "missing", [("update mise, or install it yourself", "w")])
+        return False
+    ui.row("✓", "git-crypt", "installed")
+    return True
+
+
+def setup_data(ui: UI) -> None:
+    if unlocked():
+        ui.row("✓", "puzzle data", "unlocked")
+        return
+    if not shutil.which("git-crypt") and not install_git_crypt(ui):
+        return
+    ui.row("?", "puzzle data", "locked")
+    key = paste("paste the git-crypt key (base64)")
+    if not key:
+        ui.row("·", "puzzle data", "skipped")
+        return
+    with ui.action("puzzle data") as a:
+        try:
+            raw = base64.b64decode(key, validate=True)
+        except ValueError:
+            raise Problem("still locked", [("the key is not base64", "w")])
+        r = subprocess.run(["git-crypt", "unlock", "/dev/stdin"], cwd=ROOT, input=raw, capture_output=True)
+        if r.returncode:
+            if unlocked():  # another repo's key: git-crypt sets it up before it fails to decrypt
+                subprocess.run(["git-crypt", "lock", "--force"], cwd=ROOT, capture_output=True)
+            raise Problem("still locked", [((r.stderr.decode().strip().splitlines() or [""])[-1], "w")])
+        a.end("✓", "unlocked")
+
+
+def setup_session(ui: UI) -> None:
+    def check(cookie: str, new: bool) -> bool:
+        """Whether there is nothing more to ask: logged in, or AoC can't be reached."""
+        with ui.action("AoC session") as a:
+            if user := cookie.isascii() and user_of(cookie):
+                if new:
+                    set_local("AOC_COOKIE", cookie)
+                a.end("✓", "logged in", [("as", "w"), (user, "v")])
+            elif new:
+                raise Problem("rejected", [("AoC does not know this cookie", "w")])
+            else:
+                a.end("·", "expired")
+        return a.icon != "·"
+
+    if (old := os.environ.get("AOC_COOKIE")) and check(old, new=False):
+        return
+    ui.row("?", "AoC session", "missing")
+    ui.con.print("      Log in at https://adventofcode.com, open the browser's developer tools")
+    ui.con.print("      (F12) and copy the value of the `session` cookie, under Application or")
+    ui.con.print("      Storage > Cookies.")
+    cookie = paste("paste it here").removeprefix("session=")
+    if cookie:
+        check(cookie, new=True)
+    else:
+        ui.row("·", "AoC session", "skipped")
+
+
+def setup_examples(ui: UI) -> None:
+    yes = ui.ask("examples", "to let Claude extract them", "to do it by hand")
+    with ui.action("examples") as a:
+        set_local("AOC_EXTRACT", "yes" if yes else "no")
+        if not yes:
+            a.end("·", "by hand")
+        elif shutil.which("claude"):
+            a.end("✓", "by Claude")
+        else:
+            a.end("·", "by Claude", [("once claude is on PATH", "w")])
+
+
+def setup(ui: UI) -> None:
+    """What a fresh clone needs. Each step checks first and asks only for what is missing."""
+    ui.group("setup")
+    setup_data(ui)
+    setup_session(ui)
+    setup_examples(ui)
+
+
 # --- Command line --------------------------------------------------------------------
 
 
@@ -1086,9 +1224,8 @@ def complete_input(ctx) -> list[str]:
 
 def require_unlocked() -> None:
     # Locked, commands would read ciphertext and new files would be committed in plaintext.
-    smudge = subprocess.run(["git", "config", "--get", "filter.git-crypt.smudge"], cwd=ROOT, capture_output=True)
-    if smudge.returncode:
-        fail("puzzle data is encrypted: run 'aoc unlock' first")
+    if not unlocked():
+        fail("puzzle data is encrypted: run 'aoc setup' first")
 
 
 def start(target: str | None) -> tuple[UI, Sol]:
@@ -1205,18 +1342,18 @@ def submit_command(
     return int(ui.bad)
 
 
-@app.command(name="unlock", group=SETUP, sort_key=1)
-def unlock_command() -> None:
-    """Decrypt the puzzle data in a fresh clone, once per clone.
+@app.command(name="setup", group=SETUP, sort_key=1)
+def setup_command() -> int:
+    """Set up a fresh clone: puzzle data, AoC session, example extraction.
 
-    The key is `git-crypt export-key - | base64`, kept in the password manager.
+    Checks what is done and asks for the rest, so run it again when the session expires.
+    The git-crypt key is `git-crypt export-key - | base64` in an unlocked clone.
     """
-    try:
-        key = base64.b64decode("".join(getpass.getpass("git-crypt key (base64): ").split()), validate=True)
-    except ValueError:
-        fail("not a base64 key")
-    if subprocess.run(["git-crypt", "unlock", "/dev/stdin"], cwd=ROOT, input=key).returncode:
-        fail("git-crypt unlock failed")
+    ui = UI()
+    if not ui.can_ask():
+        fail("setup asks questions: run it in a terminal")
+    setup(ui)
+    return int(ui.bad)
 
 
 @app.command(name="completions", group=SETUP, sort_key=2)

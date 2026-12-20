@@ -6,6 +6,7 @@ text states for them. This module copies the blocks verbatim and writes every fi
 
 import html
 import json
+import os
 import re
 import subprocess
 import tempfile
@@ -130,6 +131,8 @@ def extract(day: Path, parts: str, model: str = "opus") -> float | None:
     todo = [p for p in shown if not lists_examples(day / f"{p}.ans")]
     if not todo:
         return None
+    if os.environ.get("AOC_EXTRACT") == "no":
+        raise Failed("off, see aoc setup")
 
     blocks = [html.unescape(TAG.sub("", b)) for b in PRE.findall(page)]
     counter = iter(range(1, len(blocks) + 1))
