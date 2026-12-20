@@ -83,7 +83,7 @@ A part's solution is a function: input → answer, with every rule of the part's
 
 ## Commands
 
-Two layers. Steps do what they are told: one thing to one target, never another step, and running one twice changes nothing the second time. Workflows decide what to do, then run steps and show each one as a line, so the steps are learned by watching.
+Two layers. Steps do what they are told: one thing to one target, never another step, and running one twice changes nothing the second time. Workflows decide what to do, then run steps and show each one as a line, so the steps are learned by watching. Every target is optional and as loose as you like: commands that prepare a part (`scaffold`, `get`, `extract`) take the current part, commands that need a solution (`run`, `submit`) the file edited last. `scaffold` only creates files, but every part starts with it, so it is listed with the workflows.
 
 | Command | Kind | Does |
 |---|---|---|
@@ -91,8 +91,8 @@ Two layers. Steps do what they are told: one thing to one target, never another 
 | `aoc run [target] [input]` | workflow | run solutions and compare; gets missing data first; on an unsolved input, offer to submit (see Run) |
 | `aoc get [target]` | step | a day's input, puzzle text and accepted answers |
 | `aoc extract [target]` | step | a part's examples and parameters from the puzzle text (asks Claude, see Extraction) |
-| `aoc scaffold [target]` | step | a solution file, and the year's language project if it is the first |
-| `aoc submit <target> [answer]` | step | send an answer (without one, the solution's last line on the input), record AoC's verdict |
+| `aoc scaffold [target]` | workflow | a solution file, and the year's language project if it is the first |
+| `aoc submit [target] [answer]` | step | send an answer (without one, ask to send the solution's last line on the input), record AoC's verdict |
 | `aoc unlock` | setup | decrypt the puzzle data in a fresh clone (once per clone) |
 | `aoc completions <shell>` | setup | print the completion script for fish, zsh or bash |
 
@@ -102,7 +102,7 @@ Replaced: `bs` (by `scaffold` then `run`, and by `run`'s chain after a correct a
 - `extract`: for each part shown in `puzzle.html` whose `.ans` has no example line and no `# no examples` (see Extraction). When Claude is missing or fails, a workflow skips the step, shows why (`· extract 2026/7  skipped  claude not found`) and goes on without examples; `aoc extract` itself fails. Later runs then don't download a puzzle text again that already shows the part.
 - A new day: `aoc scaffold` (the current part's file), then `aoc run`, which gets and extracts the examples it is missing. A part solved in the browser: `aoc get` records its answer, and the current part moves on. A `get` workflow (`get` plus `extract`) was dropped 2026-12-06: two of the three setup steps, neither a step nor the whole job.
 - `scaffold`: copies `template.<lang>`, or for part b the part a solution in the same language; for Rust adds the `[[bin]]` entry; the first solution of a language in a year creates the year's project (Toolchain versions). It writes code only, never data, and `get` writes data only, so the two work in either order.
-- `submit`: posts the answer, then by verdict: correct, the answer is added to the part's `input` line; too high, too low or wrong, a `# wrong` comment in the `.ans`; too recent, says how long to wait. It refuses an answer of more than one word, one already rejected or outside a recorded too high/too low bound, and says why. The target is required and is the day (`12a`, `2022/12a`, `12a.rs`), never a default or the current directory's; without an answer it runs the part's solution on its input and sends its last stdout line, which an offer would not take (more than one line). Mostly `run input`'s offer submits. ASCII-art answers are typed: `aoc submit 2021/13b EFJKZLBL`.
+- `submit`: posts the answer, then by verdict: correct, the answer is added to the part's `input` line; too high, too low or wrong, a `# wrong` comment in the `.ans`; too recent, says how long to wait. It refuses an answer of more than one word, one already rejected or outside a recorded too high/too low bound, and says why. Without an answer it runs the solution on its input and asks before sending its last stdout line, so it needs a terminal; unlike `run input`'s offer it also takes a solution that prints more than one line. The first argument is always the target, so a typed answer needs one (`aoc submit 12 4711`). Mostly `run input`'s offer submits. ASCII-art answers are typed: `aoc submit 2021/13b EFJKZLBL`.
 - `unlock`: prompts for the base64 git-crypt key (from the password manager, made with `git-crypt export-key - | base64`).
 
 No command overwrites user content (solutions, examples, `.ans` lines); `get` and `submit` only add an answer to an `input` line, `submit` a comment.
@@ -111,7 +111,7 @@ Exit code: 2 when `aoc` stops with an `aoc:` message (a bad target, locked data,
 
 ## Targets
 
-One positional token, every piece optional: `[YEAR/][DAY][PART][.LANG]`, or a real path.
+One positional token, every piece optional: `[YEAR/][DAY][PART][.LANG]`, with or without a slash before the part (`2022/12/a.rs`), or a real path.
 
 ```
 12a              day 12 part a
@@ -126,7 +126,7 @@ One positional token, every piece optional: `[YEAR/][DAY][PART][.LANG]`, or a re
 A first word that is a bare name (letters, digits, `-`, `_`; not `a` or `b`) is not a target but an input name (`aoc run input`).
 
 - `run`: a target selects every solution it matches: `12a` in each language it has, `12` both parts, `2024/` a year, `.` everything below the current directory. No target: the solution edited last below the current directory.
-- Every other command works on one part. No target: the current part, the latest part in the year with data or a solution, or the part after it once that one is solved (b, or the next day's a). Missing pieces of a given target are completed the same way.
+- Every other command works on one part. No target: for `submit` the solution edited last, for the others the current part, the latest part in the year with data or a solution, or the part after it once that one is solved (b, or the next day's a). Missing pieces of a given target are completed the same way.
 - Year, when not given: the current directory, then the current year in December, then the newest solution's year.
 - Lang, when not given: the part's existing solution (newest if several), part a's for part b, the year's newest solution's, the newest solution's, `py`.
 - Newest = most recently modified `[ab].<ext>`; ties go to the highest path. No state file.

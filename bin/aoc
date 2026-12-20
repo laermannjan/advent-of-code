@@ -208,7 +208,7 @@ class Spec:
     lang: str | None = None
 
 
-TOKEN = re.compile(r"(?:(\d{4})/)?(\d{1,2})?([ab])?(?:\.(\w+))?")
+TOKEN = re.compile(r"(?:(\d{4})(?:/|$))?(?:(\d{1,2})/?)?([ab])?(?:\.(\w+))?")  # 2022/12a.rs or 2022/12/a.rs
 REPO_PATH = re.compile(r"(\d{4})(?:/day(\d\d)(?:/([ab])\.(\w+))?)?/?")
 INPUT_NAME = re.compile(r"[a-z][a-z0-9_-]*")
 
@@ -521,9 +521,14 @@ class UI:
         self.bad |= icon in ("!", "✗")
         self.con.print(row(icon, what, value, note), soft_wrap=True)
 
-    def ask(self, what: str) -> bool:
+    def can_ask(self) -> bool:
+        return self.live and sys.stdin.isatty()
+
+    def ask(self, what: str, yes: str, no: str = "to skip") -> bool:
         """The question is the action line itself; Enter says yes."""
-        self.con.print(row("?", what, "", [("Enter", "v"), ("to submit, any other key to skip", "w")]), end="")
+        t = Text(f"  ? {what}  ", style=STYLE["?"])
+        t.append_text(styled([("Enter", "v"), (f"{yes}, any other key {no}", "w")]))
+        self.con.print(t, end="", soft_wrap=True)
         key = getchar()
         self.con.file.write("\r\x1b[2K")
         self.con.file.flush()
@@ -942,12 +947,12 @@ def submit(ui: UI, part: Part, answer: str) -> str | None:
 
 
 def offer(ui: UI, part: Part, answer: str) -> str | None:
-    """`run input`'s offer to submit an unsolved part's answer."""
+    """Ask to submit a solution's answer to an unsolved part."""
     what = f"submit {answer}"
     if why := refusal(part, answer):
         ui.row("·", what, "not sent", why)
         return None
-    if not ui.ask(what):
+    if not ui.ask(what, "to submit"):
         ui.row("·", what, "skipped")
         return None
     return submit(ui, part, answer)
@@ -1042,7 +1047,7 @@ def require_unlocked() -> None:
 
 
 def start(target: str | None) -> tuple[UI, Sol]:
-    """A step's part and its group."""
+    """A command's part and its group."""
     require_unlocked()
     sol, reason = resolve(target)
     ui = UI()
@@ -1070,7 +1075,7 @@ def status_command() -> None:
     status()
 
 
-@app.command(name="run", group=WORKFLOWS)
+@app.command(name="run", group=WORKFLOWS, sort_key=2)
 def run_command(
     target: Annotated[
         str | None,
@@ -1110,7 +1115,7 @@ def extract_command(target: Target = None, /) -> int:
     return int(ui.bad)
 
 
-@app.command(name="scaffold", group=STEPS, sort_key=3)
+@app.command(name="scaffold", group=WORKFLOWS, sort_key=1)
 def scaffold_command(target: Target = None, /) -> int:
     """Create a solution file: the template, or a copy of part a for part b."""
     ui, sol = start(target)
@@ -1118,28 +1123,39 @@ def scaffold_command(target: Target = None, /) -> int:
     return int(ui.bad)
 
 
-@app.command(name="submit", group=STEPS, sort_key=4)
+@app.command(name="submit", group=STEPS, sort_key=3)
 def submit_command(
-    target: Annotated[str, Parameter(help="the day: 12a, 2022/12a, 12a.rs", completer=complete_target)],
+    target: Annotated[
+        str | None, Parameter(help=f"{TARGETS}; the solution edited last if omitted", completer=complete_target)
+    ] = None,
     answer: Annotated[str | None, Parameter(help="the answer; the solution's on the input if omitted")] = None,
     /,
 ) -> int:
     """Send an answer to AoC and record the verdict in the part's .ans file.
 
-    Without an answer, runs the part's solution on its input and sends its last line.
+    Without an answer, runs the solution on its input and asks before sending its last line.
     Usually not needed: `aoc run input` offers to submit.
     """
-    if not ((m := TOKEN.fullmatch(target)) and m[2]):  # typed, never a default or the directory's
-        fail(f"bad target {target!r}: submit needs the day, like 12a or 2022/12a")
-    ui, sol = start(target)
-    if answer is None:
-        if solved(sol.part):  # don't run a solution only to refuse its answer
-            ui.row("·", "submit", "not sent", refusal(sol.part, ""))
-            return 0
-        answer = answer_of(ui, sol)
-        if answer is None:
-            return 1
-    submit(ui, sol.part, answer)
+    require_unlocked()
+    if target is None:
+        sols = select(parse(None), False)
+        if not sols:
+            fail("no solution below here")
+        sol, reason = sols[0], "edited last"
+    else:
+        sol, reason = resolve(target)
+    ui = UI()
+    ui.group(str(sol), reason)
+    if answer is not None:
+        submit(ui, sol.part, answer)
+    elif solved(sol.part):  # don't run a solution only to refuse its answer
+        ui.row("·", "submit", "not sent", refusal(sol.part, ""))
+    elif not ui.can_ask():
+        ui.row("!", "submit", "not sent", [("asks first: needs a terminal or the answer", "w")])
+    elif answer := answer_of(ui, sol):
+        offer(ui, sol.part, answer)
+    else:
+        return 1
     return int(ui.bad)
 
 

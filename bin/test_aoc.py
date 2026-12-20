@@ -11,6 +11,7 @@ import io
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from rich.console import Console
@@ -39,8 +40,11 @@ def put(root: Path, path: str, text: str = "") -> Path:
 def test_tokens(repo):
     assert aoc.parse("2022/12a") == aoc.Spec(2022, 12, "a", None)
     assert aoc.parse("2022/3.rs") == aoc.Spec(2022, 3, None, "rs")
-    assert aoc.parse("2024/") == aoc.Spec(2024, None, None, None)
-    for bad in ("12x", "2024/26", "2024/25b", "123", "3.cobol"):
+    assert aoc.parse("2024/") == aoc.parse("2024") == aoc.Spec(2024, None, None, None)
+    assert aoc.parse("2022/12/a.rs") == aoc.Spec(2022, 12, "a", "rs")
+    assert aoc.parse("2022/12/a") == aoc.Spec(2022, 12, "a", None)
+    assert aoc.parse("3/b") == aoc.parse("3b")
+    for bad in ("12x", "2024/26", "2024/25b", "2024/25/b", "2024/3/4", "2024a", "123", "3.cobol"):
         with pytest.raises(SystemExit):
             aoc.parse(bad)
 
@@ -103,12 +107,40 @@ def test_refusal(repo):
     assert aoc.refusal(part, "1100") == [("2024/11a", "v"), ("is solved", "w")]
 
 
-def test_submit_names_a_day(repo, monkeypatch):
-    put(repo, "2026/day05/a.py")
-    monkeypatch.chdir(repo / "2026/day05")
-    for target in (".", "b", "a.py", "2026/"):
-        with pytest.raises(SystemExit):
-            aoc.submit_command(target)
+def test_targets_are_optional(repo, monkeypatch):
+    put(repo, "2026/day05/a.ans", "input 1\n")
+    put(repo, "2024/day11/b.py")
+    calls = []
+    monkeypatch.setattr(aoc, "require_unlocked", lambda: None)
+    monkeypatch.setattr(aoc, "default_year", lambda: 2026)
+    monkeypatch.setattr(aoc, "get", lambda ui, year, day: calls.append(f"get {year}/{day}"))
+    monkeypatch.setattr(aoc, "extract", lambda ui, part, asked: calls.append(f"extract {part}"))
+    monkeypatch.setattr(aoc, "submit", lambda ui, part, answer: calls.append(f"submit {part} {answer}"))
+    aoc.get_command()  # the current part
+    aoc.extract_command()
+    aoc.get_command("2024/11")
+    aoc.submit_command("2024/day11/b.py", "7")
+    assert calls == ["get 2026/5", "extract 2026/5b", "get 2024/11", "submit 2024/11b 7"]
+
+
+def test_submit_asks_before_sending_a_computed_answer(repo, monkeypatch):
+    put(repo, "2024/day11/b.py")
+    put(repo, "2024/day11/input.txt")
+    terminal = aoc.UI(Console(file=io.StringIO(), force_terminal=True))
+    ran, sent, reply = [], [], [False]
+    monkeypatch.setattr(aoc, "require_unlocked", lambda: None)
+    monkeypatch.setattr(aoc, "install", lambda year: None)
+    monkeypatch.setattr(aoc, "execute", lambda sol, *args: ran.append(str(sol)) or aoc.Result(0, "9", 2, ""))
+    monkeypatch.setattr(aoc, "submit", lambda ui, part, answer: sent.append(f"{part} {answer}"))
+    monkeypatch.setattr(aoc, "UI", lambda: terminal)
+    monkeypatch.setattr(terminal, "ask", lambda *args: reply[0])
+    monkeypatch.setattr(sys, "stdin", SimpleNamespace(isatty=lambda: False))
+    assert aoc.submit_command() == 1 and (ran, sent) == ([], [])  # nobody to ask
+    terminal.bad = False
+    monkeypatch.setattr(sys, "stdin", SimpleNamespace(isatty=lambda: True))
+    assert aoc.submit_command() == 0 and (ran, sent) == (["2024/11b.py"], [])
+    reply[0] = True
+    assert aoc.submit_command() == 0 and sent == ["2024/11b 9"]
 
 
 def test_lists_examples(tmp_path):
