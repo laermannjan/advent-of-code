@@ -4,6 +4,7 @@
 # ///
 """Tests for bin/aoc's logic. Run: uv run --script bin/test_aoc.py"""
 
+import contextlib
 import importlib.machinery
 import importlib.util
 import io
@@ -121,6 +122,56 @@ def test_plan_without_input(repo):
     put(repo, "2024/day11/a.ans", "input  blinks=25\nexample 7\n")
     p = aoc.plan(aoc.Sol(aoc.Part(2024, 11, "a"), "py"), "input")
     assert (p.lines, p.missing, p.note) == ([], True, [("no", "w"), ("input.txt", "v")])
+
+
+def test_run_downloads_only_what_is_missing(repo, monkeypatch):
+    article, calls = '<article class="day-desc">', []
+    put(repo, "2026/day07/a.py")
+    put(repo, "2026/day07/b.py")
+    put(repo, "2026/day07/puzzle.html", article)
+    monkeypatch.setattr(aoc, "get", lambda ui, year, day: calls.append("get") or True)
+    monkeypatch.setattr(aoc, "extract", lambda ui, part: calls.append("extract"))
+    monkeypatch.setattr(aoc, "stdin_piped", lambda: False)
+
+    def run(*args) -> list[str]:
+        calls.clear()
+        aoc.run(*args)
+        return list(calls)
+
+    assert run("2026/7a", "input") == ["get"]
+    assert run("2026/7a", None) == ["get", "extract"]
+    put(repo, "2026/day07/input.txt")
+    assert run("2026/7a", None) == ["extract"]  # still no examples, but nothing to ask AoC for
+    put(repo, "2026/day07/a.ans", "input 1\n")
+    assert run("2026/7b", None) == ["get", "extract"]  # the page does not show b yet
+    put(repo, "2026/day07/puzzle.html", article * 2)
+    assert run("2026/7b", None) == ["extract"]
+
+
+def test_extract_needs_claude_only_when_asked(repo, monkeypatch):
+    put(repo, "2026/day07/puzzle.html", '<article class="day-desc"><pre><code>1\n</code></pre></article>')
+    part, path = aoc.Part(2026, 7, "a"), repo / "path"
+    path.mkdir()
+    monkeypatch.setenv("PATH", str(path))
+
+    def extract(**kw) -> tuple[bool, str]:
+        out = io.StringIO()
+        ui = aoc.UI(Console(file=out, highlight=False))
+        with contextlib.suppress(aoc.Problem):
+            aoc.extract(ui, part, **kw)
+        return ui.bad, " ".join(out.getvalue().split())
+
+    assert extract() == (False, "· extract 2026/7 skipped claude not found")
+    assert extract(asked=True) == (True, "! extract 2026/7 failed claude not found")
+    claude = put(repo, "path/claude", '#!/bin/sh\necho \'{"is_error": true, "result": "Not logged in"}\'\nexit 1\n')
+    claude.chmod(0o755)
+    assert extract() == (False, "· extract 2026/7 skipped Not logged in")
+    claude.write_text("#!/bin/sh\necho one >&2\necho no network >&2\nexit 1\n")
+    assert extract() == (False, "· extract 2026/7 skipped no network")
+    for reply in ("{}", "oops"):  # a success without a result
+        claude.write_text(f"#!/bin/sh\necho '{reply}'\n")
+        assert extract() == (False, "· extract 2026/7 skipped no result from claude")
+    assert not part.ans.exists()
 
 
 def test_ruled_out():

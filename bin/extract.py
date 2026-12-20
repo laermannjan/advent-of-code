@@ -96,6 +96,19 @@ PRE = re.compile(r"<pre><code>(.*?)</(?:code></pre|pre></code)>", re.S)
 TAG = re.compile(r"</?(?:em|span|a|b|i|sup|sub|code)(?:\s[^<>]*)?>")
 
 
+class Failed(Exception):
+    """Claude gave no result; the text says why."""
+
+
+def reason(out: subprocess.CompletedProcess) -> str:
+    """Why a call failed: the message in Claude's JSON, else the last line it printed."""
+    try:
+        return str(json.loads(out.stdout)["result"])
+    except (ValueError, KeyError, TypeError):
+        lines = (out.stderr.strip() or out.stdout.strip()).splitlines()
+        return lines[-1] if lines else f"claude: exit {out.returncode}"
+
+
 def lists_examples(ans: Path) -> bool:
     """An example line or `# no examples`; `# wrong` and other comments don't count."""
     for line in ans.read_text().splitlines() if ans.exists() else []:
@@ -132,13 +145,22 @@ def extract(day: Path, parts: str, model: str = "opus") -> float | None:
     prompt = f"<puzzle>\n{numbered}\n</puzzle>\n\n" + TASK.format(parts=label, known=known)
 
     # A neutral cwd and no setting sources keep CLAUDE.md, memory and hooks out.
-    out = subprocess.run(
-        ["claude", "-p", "--model", model, "--effort", "xhigh", "--tools", "",
-         "--no-session-persistence", "--setting-sources", "", "--strict-mcp-config",
-         "--system-prompt", SYSTEM, "--output-format", "json", "--json-schema", json.dumps(SCHEMA)],
-        input=prompt, capture_output=True, text=True, check=True, cwd=tempfile.gettempdir(),
-    )
-    result = json.loads(out.stdout)
+    try:
+        out = subprocess.run(
+            ["claude", "-p", "--model", model, "--effort", "xhigh", "--tools", "",
+             "--no-session-persistence", "--setting-sources", "", "--strict-mcp-config",
+             "--system-prompt", SYSTEM, "--output-format", "json", "--json-schema", json.dumps(SCHEMA)],
+            input=prompt, capture_output=True, text=True, cwd=tempfile.gettempdir(),
+        )
+    except FileNotFoundError:
+        raise Failed("claude not found") from None
+    if out.returncode:
+        raise Failed(reason(out))
+    try:
+        result = json.loads(out.stdout)
+        found = result["structured_output"]["parts"]
+    except (ValueError, KeyError, TypeError):
+        raise Failed("no result from claude") from None
 
     # Reuse an existing input with the same text; otherwise the next free exampleN name.
     known_inputs = {f.read_text().rstrip("\n"): f.stem for f in day.glob("*.txt") if f.stem != "input"}
@@ -153,7 +175,7 @@ def extract(day: Path, parts: str, model: str = "opus") -> float | None:
             (day / f"{known_inputs[k]}.txt").write_text(k + "\n")
         return known_inputs[k]
 
-    for part in result["structured_output"]["parts"]:
+    for part in found:
         p = part["part"]
         if p not in todo:
             continue

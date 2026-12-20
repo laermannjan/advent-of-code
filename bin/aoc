@@ -746,7 +746,9 @@ def run(target: str | None, name: str | None) -> int:
     for sol, p in plans.items():
         ui.group(str(sol), reason)
         if len(sols) == 1 and p.missing:
-            if get(ui, sol.part.year, sol.part.day) and name != "input":
+            # Without Claude the examples stay missing; don't ask AoC again on every run.
+            here = (sol.part.dir / "input.txt").exists() and shown(sol.part) > "ab".index(sol.part.part)
+            if (here or get(ui, sol.part.year, sol.part.day)) and name != "input":
                 extract(ui, sol.part)
             p = plan(sol, name)
             total = len(p.lines)
@@ -848,17 +850,29 @@ def get(ui: UI, year: int, day: int) -> bool:
     return a.icon == "·"
 
 
-def extract(ui: UI, part: Part) -> None:
-    """The day's examples and parameters, for each part shown whose .ans has none."""
+def shown(part: Part) -> int:
+    """How many parts the day's downloaded puzzle text has."""
+    page = part.dir / "puzzle.html"
+    return page.read_text().count('<article class="day-desc">') if page.exists() else 0
+
+
+def extract(ui: UI, part: Part, asked: bool = False) -> None:
+    """The day's examples and parameters, for each part shown whose .ans has none. If Claude
+    is missing or fails, a workflow goes on without them; `aoc extract` (asked) fails."""
     with ui.action(f"extract {part.year}/{part.day}", watch=[part.dir]) as a:
-        page = part.dir / "puzzle.html"
-        shown = page.read_text().count('<article class="day-desc">') if page.exists() else 0
-        if "ab".index(part.part) >= shown:
-            why = [(f"{part.year}/{part.day}a", "v"), ("not solved", "w")] if shown else [("no puzzle.html", "w")]
+        if "ab".index(part.part) >= shown(part):
+            why = [(f"{part.year}/{part.day}a", "v"), ("not solved", "w")] if shown(part) else [("no puzzle.html", "w")]
             a.end("·", "not yet", why)
         else:
-            cost = extraction.extract(part.dir, parts_of(part.year, part.day))
-            a.end("·", note=[(f"${cost:.2f}", "v")] if cost else [])
+            try:
+                cost = extraction.extract(part.dir, parts_of(part.year, part.day))
+            except extraction.Failed as e:
+                why = [(str(e)[:60], "w")]
+                if asked:
+                    raise Problem("failed", why)
+                a.end("·", "skipped", why)
+            else:
+                a.end("·", note=[(f"${cost:.2f}", "v")] if cost else [])
 
 
 def sh(*cmd: str, cwd: Path) -> str:
@@ -1092,7 +1106,7 @@ def get_command(target: Target = None, /) -> int:
 def extract_command(target: Target = None, /) -> int:
     """Write a day's examples and parameters into its .ans files (asks Claude)."""
     ui, sol = start(target)
-    extract(ui, sol.part)
+    extract(ui, sol.part, asked=True)
     return int(ui.bad)
 
 
