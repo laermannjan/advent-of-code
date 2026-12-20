@@ -1101,7 +1101,7 @@ def install_git_crypt(ui: UI) -> bool:
         only = {"MISE_CONFIG_DIR": empty, "MISE_CEILING_PATHS": str(ROOT.parent)}
         subprocess.run(["mise", "bootstrap", "packages", "apply", "--yes"], cwd=ROOT, env=ENV | only)
     if not shutil.which("git-crypt"):
-        ui.row("!", "git-crypt", "missing", [("update mise, or install it yourself", "w")])
+        ui.row("!", "git-crypt", "missing", [("install it yourself, then run setup again", "w")])
         return False
     ui.row("✓", "git-crypt", "installed")
     return True
