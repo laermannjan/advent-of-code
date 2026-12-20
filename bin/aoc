@@ -8,6 +8,7 @@
 import base64
 import contextlib
 import getpass
+import glob
 import html
 import os
 import re
@@ -26,7 +27,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from collections import Counter, deque
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Annotated, Literal, NoReturn
@@ -119,6 +120,8 @@ class Line:
     name: str
     params: dict[str, str]
     want: str | None  # None: no expected answer yet, as on an unsolved input line
+    file: Path | None = None  # an input given by path; else NAME.txt in the day folder
+    was: list[str] = field(default_factory=list)  # the .ans parameters the shell replaced
 
     @property
     def label(self) -> str:
@@ -677,28 +680,64 @@ def judge(want: str | None, res: Result, part: Part) -> tuple[str, str, list]:
 @dataclass
 class Plan:
     lines: list[Line]
-    keys: set[str]  # every parameter the .ans names, unset for runs that don't set it
     note: list = field(default_factory=list)  # why there is nothing to run
     missing: bool = False  # data that `get` (and `extract`) would bring
+
+
+def input_file(name: str) -> Path | None:
+    """The file an input names by path; None for a bare name like example2."""
+    if INPUT_NAME.fullmatch(name):
+        return None
+    if not Path(name).is_file():
+        fail(f"no file {name}")
+    return Path(name).resolve()
+
+
+def with_shell(lines: list[Line]) -> list[Line]:
+    """The .ans lines with the parameters set in the shell, which win, also over a line that
+    leaves one out. A changed line loses its answer, which belongs to the old value; lines
+    that become the same run merge."""
+    shell = {k: ENV[k] for l in lines for k in l.params if k in ENV}
+    runs: dict[str, Line] = {}
+    for l in lines:
+        params = l.params | shell
+        was = [f"{k}={l.params[k]}" if k in l.params else f"no {k}" for k, v in shell.items() if l.params.get(k) != v]
+        new = replace(l, params=params, want=None if was else l.want, was=was)
+        old = runs.setdefault(new.label, new)
+        if old.was and not was:  # the line that has this value keeps its answer
+            runs[new.label] = new
+        elif old.was and old is not new:
+            old.was += [w for w in was if w not in old.was]
+    return list(runs.values())
+
+
+def overrides(sol: Sol, line: Line) -> list:
+    """Which .ans parameters a run replaced, as a note."""
+    return [("overrides", "w"), (", ".join(line.was), "v"), (f"in {sol.part.ans.name}", "w")] if line.was else []
 
 
 def plan(sol: Sol, name: str | None) -> Plan:
     p = sol.part
     lines, comments = read_ans(p)
-    keys = {k for l in lines for k in l.params}
+    lines = with_shell(lines)
+    if name and (file := input_file(name)):
+        # A file of the day that the .ans lists is checked as if named; any other file runs
+        # like stdin: unchecked, with the parameters from the shell.
+        listed = [l for l in lines if (p.dir / f"{l.name}.txt").resolve() == file]
+        return Plan(listed or [Line(name, {}, None, file)])
     if name:
         chosen = [l for l in lines if l.name == name] or [Line(name, {}, None)]
         if name == "input" and not (p.dir / "input.txt").exists():
-            return Plan([], keys, [("no", "w"), ("input.txt", "v")], missing=True)
-        return Plan(chosen, keys)
+            return Plan([], [("no", "w"), ("input.txt", "v")], missing=True)
+        return Plan(chosen)
     examples = [l for l in lines if l.name != "input"]
     if examples:
-        return Plan(examples, keys)
+        return Plan(examples)
     if any(c.startswith("# no examples") for c in comments):
-        return Plan([], keys, [("no examples in", "w"), (p.ans.name, "v")])
+        return Plan([], [("no examples in", "w"), (p.ans.name, "v")])
     files = sorted(p.dir.glob("example*.txt"))
     shown = p.part == "a" or solved(Part(p.year, p.day, "a"))
-    return Plan([Line(f.stem, {}, None) for f in files], keys, [("no examples yet", "w")], missing=shown)
+    return Plan([Line(f.stem, {}, None) for f in files], [("no examples yet", "w")], missing=shown)
 
 
 def stdin_piped() -> bool:
@@ -706,18 +745,17 @@ def stdin_piped() -> bool:
     return stat.S_ISFIFO(mode) or stat.S_ISREG(mode)
 
 
-def run_line(ui: UI, sol: Sol, line: Line, keys: set[str], keep: bool, progress) -> tuple[str, Result | None]:
-    path = sol.part.dir / f"{line.name}.txt"
+def run_line(ui: UI, sol: Sol, line: Line, keep: bool, progress) -> tuple[str, Result | None]:
+    path = line.file or sol.part.dir / f"{line.name}.txt"
     res = None
     with ui.action(f"run {line.label}", progress, timed=True) as a:
         if not path.exists():
             raise Problem("missing", [(path.relative_to(ROOT).as_posix(), "v")])
         install(sol.part.year)
-        env = {k: v for k, v in ENV.items() if k not in keys} | line.params
         with path.open("rb") as f:
-            res = execute(sol, f, env, a.line)
+            res = execute(sol, f, ENV | line.params, a.line)
         icon, value, note = judge(line.want, res, sol.part)
-        a.end(icon, value, note, keep=keep or icon != "✓")
+        a.end(icon, value, note + overrides(sol, line), keep=keep or icon != "✓")
     where_ = f"{sol} {line.label}"
     if a.icon == "!" and res:
         ui.tally("!", where_, res.err or res.out or a.value)
@@ -762,10 +800,10 @@ def run(target: str | None, name: str | None) -> int:
         for line in p.lines:
             done += 1
             # The only run of a command keeps its output, even on ✓.
-            icon, res = run_line(ui, sol, line, p.keys, total == 1, (done, total) if total > 1 else None)
+            icon, res = run_line(ui, sol, line, total == 1, (done, total) if total > 1 else None)
             # Conveniences are for one solution; a run over many never submits or fetches.
-            unsolved = len(sols) == 1 and name == "input" and line.want is None and icon == "?"
-            if unsolved and res and res.outs == 1 and ui.live and sys.stdin.isatty():
+            unsolved = len(sols) == 1 and name == "input" and line.want is None and not line.was and icon == "?"
+            if unsolved and res and res.outs == 1 and ui.can_ask():
                 if offer(ui, sol.part, res.out) == "correct":
                     chain(ui, sol)
     return ui.summary()
@@ -964,7 +1002,11 @@ def answer_of(ui: UI, sol: Sol) -> str | None:
     if not p.lines:
         ui.row("!", "run input", "none", p.note)
         return None
-    _, res = run_line(ui, sol, p.lines[0], p.keys, True, None)
+    line = p.lines[0]
+    if line.was:  # an answer to another question
+        ui.row("!", f"run {line.label}", "not sent", overrides(sol, line))
+        return None
+    _, res = run_line(ui, sol, line, True, None)
     return (res and not res.code and (res.out or res.err)) or None
 
 
@@ -1035,8 +1077,11 @@ def complete_run_target(ctx) -> list[str]:
 
 
 def complete_input(ctx) -> list[str]:
-    typed = ctx.get("target")
-    return sorted(n for n in input_names(typed and typed.raw) if n.startswith(ctx.incomplete))
+    """The target's input names, and files once something is typed."""
+    typed, word = ctx.get("target"), ctx.incomplete
+    files = glob.glob(glob.escape(word) + "*") if word else []
+    names = [n for n in input_names(typed and typed.raw) if n.startswith(word)]
+    return sorted(names + [f"{f}/" if os.path.isdir(f) else f for f in files])
 
 
 def require_unlocked() -> None:
@@ -1085,15 +1130,16 @@ def run_command(
         ),
     ] = None,
     input: Annotated[
-        str | None, Parameter(help="input, example2, ...; all examples if omitted", completer=complete_input)
+        str | None, Parameter(help="input, example2, ... or a path; all examples if omitted", completer=complete_input)
     ] = None,
     /,
 ) -> int:
     """Run solutions and compare their answers.
 
     For one solution: missing data is fetched first; an unsolved input offers to submit,
-    and a correct answer gets, extracts and scaffolds the next part. Piped input, with no
-    input named, runs once, unchecked: blinks=25 aoc run 11a < custom.txt
+    and a correct answer gets, extracts and scaffolds the next part. An input given by path
+    goes to every solution, unchecked, as does piped input to one solution. Parameters set in
+    the shell win over the .ans file's, unchecked too: blinks=42 aoc run 11a
     """
     require_unlocked()
     return run(target, input)

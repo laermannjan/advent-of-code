@@ -23,6 +23,14 @@ aoc = importlib.util.module_from_spec(importlib.util.spec_from_loader("aoc", loa
 loader.exec_module(aoc)
 
 
+class Context(dict):
+    """What cyclopts gives a completer: the arguments typed so far and the word at the cursor."""
+
+    def __init__(self, typed: dict, incomplete: str):
+        super().__init__(typed)
+        self.incomplete = incomplete
+
+
 @pytest.fixture
 def repo(tmp_path, monkeypatch):
     monkeypatch.setattr(aoc, "ROOT", tmp_path)
@@ -156,6 +164,64 @@ def test_plan_without_input(repo):
     assert (p.lines, p.missing, p.note) == ([], True, [("no", "w"), ("input.txt", "v")])
 
 
+def test_plan_path(repo):
+    put(repo, "2024/day11/a.ans", "input  blinks=25 5\nexample blinks=1 7\nexample blinks=2 9\n")
+    put(repo, "2024/day11/example.txt", "1\n")
+    big = put(repo, "tests/Big one.txt", "2\n").resolve()
+    a, b = (aoc.Sol(aoc.Part(2024, 11, p), "py") for p in "ab")
+    for sol in (a, b):  # the same file for every target; parameters come from the shell, as for stdin
+        p = aoc.plan(sol, "tests/Big one.txt")
+        assert [(l.label, l.file, l.want) for l in p.lines] == [("tests/Big one.txt", big, None)]
+        assert not p.missing
+    # The day's own example is checked as if it were named.
+    assert [l.label for l in aoc.plan(a, "2024/day11/example.txt").lines] == ["example blinks=1", "example blinks=2"]
+    assert [l.want for l in aoc.plan(b, "2024/day11/example.txt").lines] == [None]
+    with pytest.raises(SystemExit):
+        aoc.plan(a, "tests/nope.txt")
+
+
+def test_shell_parameters_win(repo, monkeypatch):
+    put(repo, "2024/day11/a.ans", "input blinks=25 5\nexample blinks=1 7\nexample2 blinks=6 22\nexample2 blinks=25 55\n")
+    put(repo, "2024/day11/input.txt")
+    sol = aoc.Sol(aoc.Part(2024, 11, "a"), "py")
+    runs = lambda name=None: [(l.label, l.want, l.was) for l in aoc.plan(sol, name).lines]
+    monkeypatch.delitem(aoc.ENV, "blinks", raising=False)
+    assert runs("example2") == [("example2 blinks=6", "22", []), ("example2 blinks=25", "55", [])]
+    monkeypatch.setitem(aoc.ENV, "blinks", "42")  # unchecked, and the same run only once
+    assert runs() == [("example blinks=42", None, ["blinks=1"]), ("example2 blinks=42", None, ["blinks=6", "blinks=25"])]
+    monkeypatch.setitem(aoc.ENV, "blinks", "25")  # a value the .ans has keeps its answer
+    assert runs("example2") == [("example2 blinks=25", "55", [])]
+    assert runs("input") == [("input blinks=25", "5", [])]
+    put(repo, "2024/day11/a.ans", "input 5\nexample blinks=1 7\n")  # also where a line leaves it out
+    assert runs("input") == [("input blinks=25", None, ["no blinks"])]
+
+
+def test_overridden_answers_are_not_sent(repo, monkeypatch):
+    put(repo, "2024/day11/a.ans", "input blinks=25\nexample2 blinks=6 22\n")
+    put(repo, "2024/day11/input.txt")
+    put(repo, "2024/day11/example2.txt")
+    put(repo, "2024/day11/a.py")
+    sol, out, offered = aoc.Sol(aoc.Part(2024, 11, "a"), "py"), io.StringIO(), []
+    monkeypatch.setattr(aoc, "install", lambda year: None)
+    monkeypatch.setattr(aoc, "execute", lambda *args: aoc.Result(0, "9", 1, ""))
+    monkeypatch.setattr(aoc, "offer", lambda ui, part, answer: offered.append(answer))
+    monkeypatch.setattr(sys, "stdin", SimpleNamespace(isatty=lambda: True))
+    terminal = aoc.UI(Console(file=io.StringIO(), force_terminal=True))
+    plain = aoc.UI(Console(file=out, highlight=False))
+    monkeypatch.setattr(aoc, "UI", lambda: terminal)
+
+    monkeypatch.delitem(aoc.ENV, "blinks", raising=False)
+    aoc.run("2024/11a", "input")
+    assert offered == ["9"] and aoc.answer_of(plain, sol) == "9"
+    monkeypatch.setitem(aoc.ENV, "blinks", "42")
+    aoc.run("2024/11a", "input")
+    assert offered == ["9"] and aoc.answer_of(plain, sol) is None and plain.bad
+    aoc.run_line(plain, sol, aoc.plan(sol, None).lines[0], False, None)
+    text = " ".join(out.getvalue().split())
+    assert "! run input blinks=42 not sent overrides blinks=25 in a.ans" in text
+    assert "? run example2 blinks=42 9 overrides blinks=6 in a.ans" in text
+
+
 def test_run_downloads_only_what_is_missing(repo, monkeypatch):
     article, calls = '<article class="day-desc">', []
     put(repo, "2026/day07/a.py")
@@ -178,6 +244,17 @@ def test_run_downloads_only_what_is_missing(repo, monkeypatch):
     assert run("2026/7b", None) == ["get", "extract"]  # the page does not show b yet
     put(repo, "2026/day07/puzzle.html", article * 2)
     assert run("2026/7b", None) == ["extract"]
+
+
+def test_complete_input(repo):
+    put(repo, "2024/day11/a.py")
+    put(repo, "2024/day11/example.txt")
+    put(repo, "tests/big.txt")
+    complete = lambda word: aoc.complete_input(Context({"target": SimpleNamespace(raw="2024/11a")}, word))
+    assert complete("") == ["example", "input"]  # names only, until a path is begun
+    assert complete("ex") == ["example"]
+    assert complete("te") == ["tests/"]
+    assert complete("tests/") == ["tests/big.txt"]
 
 
 def test_extract_needs_claude_only_when_asked(repo, monkeypatch):
